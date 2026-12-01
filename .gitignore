@@ -22,3 +22,6 @@ docs/tasks/
 
 # Notatki zapisywane przez aplikację (prywatne)
 /notes/
+
+# Zadania zapisywane przez aplikację (prywatne)
+/tasks/
