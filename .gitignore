@@ -1,1 +1,21 @@
+# Pliki środowiskowe i sekrety
+.env
+.env.*
+
+# Pliki Pythona
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Pliki IDE
 .idea/
+.vscode/
+
+# Pliki systemowe
+.DS_Store
+Thumbs.db
+
+# Zadania i notatki robocze (prywatne)
+docs/tasks/
