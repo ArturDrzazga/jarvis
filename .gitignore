@@ -19,3 +19,6 @@ Thumbs.db
 
 # Zadania i notatki robocze (prywatne)
 docs/tasks/
+
+# Notatki zapisywane przez aplikację (prywatne)
+/notes/
