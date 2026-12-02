@@ -16,6 +16,7 @@ MENU_OPTIONS: dict[str, str] = {
 
 EXIT_CHOICE = "6"
 TASKS_FOLDER = "tasks"
+WRITE_YES_ANSWERS = ("t", "tak", "y", "yes")
 
 
 def show_menu() -> None:
@@ -87,6 +88,16 @@ def _select_task(titles: list[str]) -> str | None:
     return titles[int(answer) - 1]
 
 
+def _ask_allow_write() -> bool:
+    """Ask whether Friday may write files during this run.
+
+    Returns:
+        True only for an explicit yes; any other answer keeps Friday read-only.
+    """
+    answer = input("Pozwolić Fridayowi na zapis plików? (t/n): ").strip().lower()
+    return answer in WRITE_YES_ANSWERS
+
+
 def _save_report(task_title: str, report: str) -> None:
     """Save Friday's report to the Obsidian vault and tell the user the result.
 
@@ -109,10 +120,11 @@ def _save_report(task_title: str, report: str) -> None:
 
 
 def run_friday_on_task() -> None:
-    """Let the user pick a task, print Friday's report and save it to Obsidian.
+    """Let the user pick a task, run Friday on it and save the report to Obsidian.
 
-    Friday runs read-only and authenticates with the claude.ai login,
-    as configured in jarvis.agent.
+    Friday is read-only unless the user explicitly allows writes for this run;
+    even then each change is limited to tasks/ and notes/ and needs approval
+    (see jarvis.agent). Authentication uses the claude.ai login.
     """
     titles = tasks.list_tasks(TASKS_FOLDER)
     if not titles:
@@ -121,10 +133,13 @@ def run_friday_on_task() -> None:
     title = _select_task(titles)
     if title is None:
         return
+    allow_write = _ask_allow_write()
+    if allow_write:
+        print("Write mode on: tasks/ and notes/ only, each change needs your approval.")
     task_path = str(Path(TASKS_FOLDER) / f"{title}{notes.NOTE_EXTENSION}")
     print(f"Friday is working on: {title} ...")
     try:
-        report = agent.run_friday(task_path)
+        report = agent.run_friday(task_path, allow_write=allow_write)
     # Any failure inside the SDK session must not crash the menu loop.
     except Exception as error:  # noqa: BLE001
         print(f"Error: Friday failed ({error})")

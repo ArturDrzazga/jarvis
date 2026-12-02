@@ -28,12 +28,12 @@ def _feed_input(monkeypatch: pytest.MonkeyPatch, *values: str) -> None:
 
 def _mock_run_friday(
     monkeypatch: pytest.MonkeyPatch, report: str = "Mocked report"
-) -> list[str]:
-    """Replace agent.run_friday with a fake and return the list of received paths."""
-    calls: list[str] = []
+) -> list[tuple[str, bool]]:
+    """Replace agent.run_friday with a fake and return the recorded (path, allow_write) calls."""
+    calls: list[tuple[str, bool]] = []
 
-    def fake_run_friday(task_path: str) -> str:
-        calls.append(task_path)
+    def fake_run_friday(task_path: str, allow_write: bool = False) -> str:
+        calls.append((task_path, allow_write))
         return report
 
     monkeypatch.setattr("jarvis.agent.run_friday", fake_run_friday)
@@ -141,9 +141,9 @@ def test_run_friday_option_calls_agent_with_task_path(
     create_task("alpha", "a")
     create_task("beta", "b")
     calls = _mock_run_friday(monkeypatch, report="Plan from Friday")
-    _feed_input(monkeypatch, "5", "2", "6")
+    _feed_input(monkeypatch, "5", "2", "n", "6")
     run()
-    assert calls == [str(Path("tasks") / "beta.md")]
+    assert calls == [(str(Path("tasks") / "beta.md"), False)]
     assert "Plan from Friday" in capsys.readouterr().out
 
 
@@ -175,13 +175,53 @@ def test_run_friday_option_handles_agent_error(
 ) -> None:
     create_task("alpha", "a")
 
-    def failing_run_friday(task_path: str) -> str:
+    def failing_run_friday(task_path: str, allow_write: bool = False) -> str:
         raise RuntimeError("session failed")
 
     monkeypatch.setattr("jarvis.agent.run_friday", failing_run_friday)
-    _feed_input(monkeypatch, "5", "1", "6")
+    _feed_input(monkeypatch, "5", "1", "n", "6")
     run()
     assert "Error: Friday failed (session failed)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("answer", "expected"), [
+    ("t", True),
+    ("T", True),
+    ("tak", True),
+    ("y", True),
+    ("n", False),
+    ("", False),
+    ("nie", False),
+    ("x", False),
+])
+def test_run_friday_option_passes_allow_write(
+    monkeypatch: pytest.MonkeyPatch, answer: str, expected: bool
+) -> None:
+    create_task("alpha", "a")
+    calls = _mock_run_friday(monkeypatch)
+    _feed_input(monkeypatch, "5", "1", answer, "6")
+    run()
+    assert calls == [(str(Path("tasks") / "alpha.md"), expected)]
+
+
+def test_run_friday_option_announces_write_mode(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    create_task("alpha", "a")
+    _mock_run_friday(monkeypatch)
+    _feed_input(monkeypatch, "5", "1", "t", "6")
+    run()
+    assert "Write mode on: tasks/ and notes/ only" in capsys.readouterr().out
+
+
+def test_run_friday_option_read_only_has_no_write_notice(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    create_task("alpha", "a")
+    _mock_run_friday(monkeypatch)
+    _feed_input(monkeypatch, "5", "1", "n", "6")
+    run()
+    assert "Write mode on" not in capsys.readouterr().out
 
 
 def test_run_friday_option_saves_report_to_obsidian(
@@ -196,7 +236,7 @@ def test_run_friday_option_saves_report_to_obsidian(
         return "vault/Jarvis/Friday/report.md"
 
     monkeypatch.setattr("jarvis.obsidian.save_friday_report", fake_save_friday_report)
-    _feed_input(monkeypatch, "5", "1", "6")
+    _feed_input(monkeypatch, "5", "1", "n", "6")
     run()
     assert saved == [("alpha", "Plan from Friday")]
     assert "Report saved to Obsidian: vault/Jarvis/Friday/report.md" in capsys.readouterr().out
@@ -210,7 +250,7 @@ def test_run_friday_option_writes_to_vault_not_notes(
     monkeypatch.setenv(obsidian.VAULT_ENV_VARIABLE, str(vault))
     create_task("alpha", "a")
     _mock_run_friday(monkeypatch, report="Plan from Friday")
-    _feed_input(monkeypatch, "5", "1", "6")
+    _feed_input(monkeypatch, "5", "1", "n", "6")
     run()
     reports = list((vault / "Jarvis" / "Friday").glob("Raport Fridaya - alpha *.md"))
     assert len(reports) == 1
@@ -223,7 +263,7 @@ def test_run_friday_option_vault_not_set_still_shows_report(
 ) -> None:
     create_task("alpha", "a")
     _mock_run_friday(monkeypatch, report="Plan from Friday")
-    _feed_input(monkeypatch, "5", "1", "6")
+    _feed_input(monkeypatch, "5", "1", "n", "6")
     run()
     output = capsys.readouterr().out
     assert "Plan from Friday" in output
@@ -241,7 +281,7 @@ def test_run_friday_option_shows_report_when_save_fails(
         raise PermissionError("access denied")
 
     monkeypatch.setattr("jarvis.obsidian.save_friday_report", failing_save)
-    _feed_input(monkeypatch, "5", "1", "6")
+    _feed_input(monkeypatch, "5", "1", "n", "6")
     run()
     output = capsys.readouterr().out
     assert "Plan from Friday" in output
