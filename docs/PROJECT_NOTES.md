@@ -68,7 +68,11 @@ Budowa Jarvisa (osobisty asystent AI, główny koordynator) oraz Fridaya (agent 
   - te same zasady co dla raportów Fridaya: data w nazwie, sufiks " (2)", brak nadpisywania
   - bez vaultu: komunikat, pełny raport dostępny przez "rozwiń" do końca sesji
 - Notatka dzienna (moduł session_memory.py; zastąpiła wcześniejszą notatkę na sesję)
-  - jeden plik na dzień: notes/YYYY-MM-DD.md (notes/ jest w .gitignore)
+  - jeden plik na dzień w vaultcie Obsidiana: <OBSIDIAN_VAULT_PATH>/Jarvis/Dziennik/YYYY-MM-DD.md
+    (wcześniej notes/YYYY-MM-DD.md; plików do przeniesienia nie było)
+  - folder Jarvis/Dziennik/ tworzony przy pierwszym wpisie
+  - bez OBSIDIAN_VAULT_PATH notatka dnia jest wyłączona: jeden komunikat przy starcie, wpisy z tego
+    uruchomienia nie są zapisywane, /end-day informuje, że notatka nie jest dostępna
   - struktura: "# Dziennik — YYYY-MM-DD", "## Przebieg" z wpisami "- [HH:MM] [rodzaj] tekst",
     "## Podsumowanie dnia"
   - plik tworzony przy pierwszym wpisie dnia; kolejne uruchomienia Jarvisa tego dnia dopisują do niego;
@@ -87,12 +91,12 @@ Budowa Jarvisa (osobisty asystent AI, główny koordynator) oraz Fridaya (agent 
     (nie przy starcie, nie po Ctrl+C); nie tworzy podsumowania dnia
   - szuka plików starszych niż RETENTION_DAYS (zmienna środowiskowa, domyślnie 30;
     niepoprawna wartość lub < 1 → ostrzeżenie i 30)
-  - tylko pliki tworzone przez Jarvisa: notes/YYYY-MM-DD.md, notes/session-*.md,
+  - tylko pliki tworzone przez Jarvisa: Jarvis/Dziennik/YYYY-MM-DD.md, notes/session-*.md,
     Jarvis/Friday/"Raport Fridaya - *.md", Jarvis/Research/"Research - *.md"; ręczne notatki nietknięte
   - wiek liczony z daty w nazwie pliku; pliki z dzisiaj i bez daty w nazwie nigdy nie są usuwane
   - usuwanie tylko po zatwierdzeniu: lista plików i pytanie "Usunąć? (t/n)" (zgodnie z JARVIS_RULES.md)
   - decyzja i "Usunięto N plików starszych niż N dni." zapisywane w notatce dnia
-  - bez OBSIDIAN_VAULT_PATH: czyszczone tylko notes/, vault pominięty z komunikatem
+  - bez OBSIDIAN_VAULT_PATH: czyszczone tylko notes/session-*.md, vault pominięty z komunikatem
 - Dodano JARVIS_RULES.md: stałe zasady pracy Jarvisa i Fridaya (autoryzacja, uprawnienia, Git, jakość kodu)
 - Polityka uprawnień Fridaya (moduł permissions.py, egzekwowana w agent.py)
   - tryb tylko do odczytu domyślnie; tryb zapisu po "t" na pytanie o zapis, ważny do końca przebiegu;
@@ -112,7 +116,9 @@ Budowa Jarvisa (osobisty asystent AI, główny koordynator) oraz Fridaya (agent 
     blokowane są tylko jawne wskazania zabronionych plików, dlatego każde polecenie wymaga zatwierdzenia
 - Aktualne menu: 1-4 notatki i zadania, 5 Friday na zadaniu, 6 zadanie z opisu,
   7 tryb rozmowy, 8 research, 9 wyjście; komenda /end-day = zamknięcie dnia
-- Testy przechodzą (289)
+- Testy przechodzą (296)
+- Uwaga: OBSIDIAN_VAULT_PATH ustawiona przez setx jest widoczna dopiero w nowym terminalu;
+  Jarvisa uruchamiaj z terminala otwartego po jej ustawieniu
 
 ## Następne kroki
 - Ręczna próba opcji 6, 7, 8, komendy /end-day i czyszczenia na końcu sesji
