@@ -19,25 +19,18 @@ def _configure_utf8() -> None:
 
 
 def main() -> None:
-    """Configure the terminal, offer cleanup of old files, run the menu, update the daily note.
+    """Configure the terminal and run the menu with today's daily note.
 
-    Old files are deleted only after the user approves (see cli.offer_cleanup).
-    The daily note is created only when something happens; at the end (also
-    after Ctrl+C) its summary section is updated.
+    The retention cleanup runs at the end of the session and the day summary
+    only on /end-day (both handled in jarvis.cli). Ctrl+C stops Jarvis without
+    either; entries logged so far are already in the daily note.
     """
     _configure_utf8()
     session = SessionMemory()
     try:
-        cli.offer_cleanup(session)
         cli.run(session)
     except KeyboardInterrupt:
         print("\nInterrupted.")
-    finally:
-        if session.entries:
-            print("Updating daily summary ...")
-            path = session.write_summary()
-            if path is not None:
-                print(f"Daily note: {path}")
 
 
 if __name__ == "__main__":

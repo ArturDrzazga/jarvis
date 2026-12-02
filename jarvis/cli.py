@@ -25,6 +25,7 @@ EXIT_CHOICE = "9"
 TASKS_FOLDER = "tasks"
 YES_ANSWERS = ("t", "tak", "y", "yes")
 CONVERSATION_EXIT_WORDS = ("exit", "koniec")
+END_DAY_COMMAND = "/end-day"
 RESEARCH_PREFIXES = ("szukaj:", "research:")
 EXPAND_WORDS = ("rozwiń", "rozwin")
 EXPAND_HINT = "Powiedz »rozwiń«, aby zobaczyć szczegóły."
@@ -32,9 +33,11 @@ INVALID_TITLE_CHARS = '<>:"/\\|?*'
 MAX_TITLE_LENGTH = 60
 MAX_LISTED_FILES = 20
 
-# State of the current run: the daily note and the last research result.
+# State of the current run: the daily note, the last research result and
+# whether the retention cleanup was already offered.
 _session: SessionMemory | None = None
 _last_research: ResearchResult | None = None
+_cleanup_offered = False
 
 
 def _log(kind: str, text: str, details: str | None = None) -> None:
@@ -53,6 +56,7 @@ def show_menu() -> None:
     print()
     for key, label in MENU_OPTIONS.items():
         print(f"{key}. {label}")
+    print(f"{END_DAY_COMMAND} = zamknięcie dnia (podsumowanie dnia)")
 
 
 def get_choice() -> str:
@@ -440,14 +444,38 @@ def _research_query(text: str) -> str | None:
     return None
 
 
-def _write_session_summary() -> None:
-    """Update the summary section of the daily note, if this run wrote to it."""
-    if _session is None or not _session.entries:
+def end_day() -> None:
+    """Close the working day: write the "## Podsumowanie dnia" section of today's note.
+
+    The summary covers all entries of the day (every Jarvis run), replaces any
+    earlier summary and is written only here, never automatically on exit.
+    """
+    if _session is None:
+        print("Error: no daily note in this run")
         return
-    print("Updating daily summary ...")
-    path = _session.write_summary()
-    if path is not None:
-        print(f"Daily note: {path}")
+    if not _session.today_note_path().exists():
+        print("No entries today — nothing to summarize.")
+        return
+    _log("dzień", f"Zamknięcie dnia ({END_DAY_COMMAND})")
+    print("Summarizing the day ...")
+    path = _session.write_day_summary()
+    if path is None:
+        print("Error: daily summary not written")
+        return
+    print(f"Daily summary updated: {path}")
+
+
+def _cleanup_at_session_end() -> None:
+    """Offer the retention cleanup once per run, at the end of a session.
+
+    Runs when leaving conversation mode or Jarvis, whichever comes first; it
+    never writes the day summary.
+    """
+    global _cleanup_offered
+    if _session is None or _cleanup_offered:
+        return
+    _cleanup_offered = True
+    offer_cleanup(_session)
 
 
 def offer_cleanup(session: SessionMemory, today: date | None = None) -> None:
@@ -495,23 +523,29 @@ def conversation_mode() -> None:
     - Any other sentence becomes a task: Friday drafts it, and approving the
       draft ("t") both saves the task and starts Friday on it, after the usual
       question about write access.
-    - "exit" or "koniec" returns to the menu and updates the daily summary.
+    - "/end-day" writes the day summary.
+    - "exit" or "koniec" returns to the menu; the retention cleanup is offered
+      then (once per run). The day summary is not written on exit.
 
     Every interaction is recorded in the daily note. Errors are reported and
     the conversation continues.
     """
     print("Tryb rozmowy. 'szukaj: ...' = research, 'rozwiń' = szczegóły ostatniego researchu,")
-    print("inne zdanie = zadanie dla Fridaya, 'exit' lub 'koniec' = powrót do menu.")
+    print("inne zdanie = zadanie dla Fridaya, '/end-day' = zamknięcie dnia,")
+    print("'exit' lub 'koniec' = powrót do menu.")
     while True:
         text = input("Jarvis> ").strip()
         if text.lower() in CONVERSATION_EXIT_WORDS:
             print("Back to menu.")
             if _session is not None and _session.entries:
                 _log("rozmowa", "Koniec trybu rozmowy")
-            _write_session_summary()
+            _cleanup_at_session_end()
             return
         if not text:
             print("Error: task description is empty")
+            continue
+        if text.lower() == END_DAY_COMMAND:
+            end_day()
             continue
         if _is_expand(text):
             if _last_research is None:
@@ -549,18 +583,28 @@ ACTIONS: dict[str, Callable[[], None]] = {
 def run(session: SessionMemory | None = None) -> None:
     """Run the main menu loop until the user chooses to exit.
 
+    "/end-day" at the menu prompt writes the day summary. Choosing exit offers
+    the retention cleanup (unless it was already offered when leaving
+    conversation mode); the day summary is not written on exit.
+
     Args:
-        session: Daily note to record events in; None records nothing.
+        session: Daily note to record events in; None records nothing and
+            skips the cleanup.
     """
-    global _session, _last_research
+    global _session, _last_research, _cleanup_offered
     _session = session
     _last_research = None
+    _cleanup_offered = False
     try:
         while True:
             show_menu()
             choice = get_choice()
             if choice == EXIT_CHOICE:
+                _cleanup_at_session_end()
                 break
+            if choice.lower() == END_DAY_COMMAND:
+                end_day()
+                continue
             action = ACTIONS.get(choice)
             if action is None:
                 print("Invalid choice")
@@ -574,3 +618,4 @@ def run(session: SessionMemory | None = None) -> None:
     finally:
         _session = None
         _last_research = None
+        _cleanup_offered = False

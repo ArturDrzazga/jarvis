@@ -64,7 +64,7 @@ def _text(path: Path = NOTE) -> str:
 
 def test_run_without_entries_leaves_no_file() -> None:
     session = _session()
-    assert session.write_summary() is None
+    assert session.write_day_summary() is None
     assert session.path is None
     assert not Path("notes").exists()
 
@@ -96,7 +96,7 @@ def test_entry_details_are_indented_under_the_entry() -> None:
 def test_second_run_same_day_appends_to_the_same_note() -> None:
     first = _session("09:00", "09:05")
     first.log("zadanie", "rano")
-    first.write_summary()
+    first.write_day_summary()
     second = _session("15:00", "15:05")
     second.log("research", "po południu")
     assert second.path == NOTE
@@ -118,18 +118,18 @@ def test_entries_after_midnight_go_to_the_next_day() -> None:
     assert "- [00:01] [zadanie] po północy" in _text(next_day)
 
 
-# --- daily summary ------------------------------------------------------------------
+# --- day summary (/end-day) -------------------------------------------------------
 
 
-def test_write_summary_adds_four_sections_and_keeps_entries() -> None:
+def test_day_summary_adds_four_sections_and_keeps_entries() -> None:
     logs: list[str] = []
     session = _session(summarizer=lambda log: logs.append(log) or SUMMARY)
     session.log("zadanie", "Utworzono zadanie")
-    path = session.write_summary()
+    path = session.write_day_summary()
     text = _text(path)  # type: ignore[arg-type]
     assert "- [14:31] [zadanie] Utworzono zadanie" in text
     assert logs == ["- [14:31] [zadanie] Utworzono zadanie"]
-    assert "## Podsumowanie dnia\n\nAktualizacja: 2026-12-02 14:32" in text
+    assert "## Podsumowanie dnia\n\nAktualizacja: 2026-12-02 14:33" in text
     assert "### Co ustaliliśmy\n\n- Research zapisujemy w Obsidianie" in text
     assert "### Co zrobiliśmy\n\n- Utworzono zadanie" in text
     assert "### Otwarte pytania\n\n- (brak)" in text
@@ -139,33 +139,54 @@ def test_write_summary_adds_four_sections_and_keeps_entries() -> None:
 def test_summary_covers_all_runs_of_the_day() -> None:
     first = _session("09:00", "09:05")
     first.log("zadanie", "rano")
-    first.write_summary()
+    first.write_day_summary()
     logs: list[str] = []
     second = _session("15:00", "15:05", summarizer=lambda log: logs.append(log) or SUMMARY)
     second.log("research", "po południu")
-    second.write_summary()
+    second.write_day_summary()
     assert logs == ["- [09:00] [zadanie] rano\n- [15:00] [research] po południu"]
 
 
 def test_summary_is_replaced_not_duplicated() -> None:
     session = _session()
     session.log("zadanie", "przed")
-    session.write_summary()
+    session.write_day_summary()
     session.log("research", "po")
-    session.write_summary()
+    session.write_day_summary()
     text = _text()
     assert text.count("## Podsumowanie dnia") == 1
     assert text.index("[zadanie] przed") < text.index("[research] po")
     assert text.index("[research] po") < text.index("## Podsumowanie dnia")
 
 
-def test_summary_is_not_rebuilt_without_new_entries() -> None:
-    calls: list[str] = []
-    session = _session(summarizer=lambda log: calls.append(log) or SUMMARY)
-    session.log("zadanie", "x")
-    session.write_summary()
-    session.write_summary()
-    assert len(calls) == 1
+def test_logging_never_writes_a_day_summary() -> None:
+    session = _session()
+    session.log("zadanie", "a")
+    session.log("research", "b")
+    assert "## Podsumowanie dnia" not in _text()
+
+
+def test_day_summary_works_in_a_run_without_own_entries() -> None:
+    earlier = _session("09:00")
+    earlier.log("zadanie", "rano")
+    logs: list[str] = []
+    closing = _session("18:00", summarizer=lambda log: logs.append(log) or SUMMARY)
+    assert closing.entries == []
+    assert closing.write_day_summary() == NOTE
+    assert logs == ["- [09:00] [zadanie] rano"]
+    assert "## Podsumowanie dnia" in _text()
+
+
+def test_day_summary_without_a_note_writes_nothing() -> None:
+    assert _session().write_day_summary() is None
+    assert not Path("notes").exists()
+
+
+def test_day_summary_for_a_given_day() -> None:
+    session = _session("2026-12-01 10:00", "2026-12-02 09:00")
+    session.log("zadanie", "wczoraj")
+    session.write_day_summary(datetime(2026, 12, 1).date())
+    assert "## Podsumowanie dnia" in _text(Path("notes") / "2026-12-01.md")
 
 
 def test_failed_summarizer_falls_back_to_entry_list() -> None:
@@ -175,7 +196,7 @@ def test_failed_summarizer_falls_back_to_entry_list() -> None:
     session = _session(summarizer=failing)
     session.log("decyzja", "Zapisać zadanie „A”: tak")
     session.log("zadanie", "Utworzono zadanie „A”")
-    text = _text(session.write_summary())  # type: ignore[arg-type]
+    text = _text(session.write_day_summary())  # type: ignore[arg-type]
     assert "(podsumowanie z listy wpisów" in text
     assert "### Co ustaliliśmy\n\n- Zapisać zadanie „A”: tak" in text
     assert "### Co zrobiliśmy\n\n- [zadanie] Utworzono zadanie „A”" in text
@@ -198,7 +219,7 @@ def test_write_error_is_a_warning_not_a_crash(capsys: pytest.CaptureFixture[str]
     session.log("zadanie", "x")
     assert "Warning: could not write daily note" in capsys.readouterr().out
     assert session.path is None
-    assert session.write_summary() is None
+    assert session.write_day_summary() is None
 
 
 # --- summarize_with_agent -------------------------------------------------------

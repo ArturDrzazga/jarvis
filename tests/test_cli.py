@@ -668,7 +668,7 @@ def test_conversation_empty_research_query(
     assert "Error: research query is empty" in capsys.readouterr().out
 
 
-def test_session_records_conversation_and_writes_summary_on_exit(
+def test_session_records_conversation_without_summary_on_exit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _mock_research(monkeypatch)
@@ -688,8 +688,7 @@ def test_session_records_conversation_and_writes_summary_on_exit(
     assert "[decyzja] Zapis plików przez Fridaya przy zadaniu „Zasady projektu”: nie" in text
     assert "[Friday] Wykonano zadanie „Zasady projektu”; raport: tylko w terminalu" in text
     assert "[rozmowa] Koniec trybu rozmowy" in text
-    assert text.count("## Podsumowanie dnia") == 1
-    assert "### Co ustaliliśmy\n\n- A" in text
+    assert "## Podsumowanie dnia" not in text
 
 
 def test_session_records_rejected_draft(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -816,3 +815,137 @@ def test_cleanup_reports_files_that_could_not_be_deleted(
     assert "Error: could not delete" in capsys.readouterr().out
     text = (Path("notes") / "2026-12-02.md").read_text(encoding="utf-8")
     assert "[retencja] Nie udało się usunąć 1 z 1 plików." in text
+
+
+# --- retention at the end of the session and /end-day ------------------------------
+
+
+def _clocked_session(*moments: str, summarizer: Any = None) -> SessionMemory:
+    """Create a session on 2026-12-02 with the given HH:MM times (last one repeats)."""
+    values = [datetime.fromisoformat(f"2026-12-02 {m}") for m in moments]
+
+    def now() -> datetime:
+        return values.pop(0) if len(values) > 1 else values[0]
+
+    return SessionMemory(now=now, summarizer=summarizer or (lambda _log: {}))
+
+
+@pytest.fixture
+def fixed_today(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the retention cleanup in cli use 2026-12-02 as today."""
+
+    class FixedDate(date):
+        @classmethod
+        def today(cls) -> "FixedDate":
+            return cls(2026, 12, 2)
+
+    monkeypatch.setattr("jarvis.cli.date", FixedDate)
+
+
+def test_retention_runs_at_the_end_of_the_session(
+    monkeypatch: pytest.MonkeyPatch, fixed_today: None
+) -> None:
+    old = _old_daily_notes("2026-10-01")[0]
+    _feed_input(monkeypatch, "4", "9", "t")
+    run(_clocked_session("17:00"))
+    assert not old.exists()
+    text = (Path("notes") / "2026-12-02.md").read_text(encoding="utf-8")
+    assert "[retencja] Usunięto 1 plików starszych niż 30 dni." in text
+
+
+def test_retention_is_not_offered_at_start(
+    monkeypatch: pytest.MonkeyPatch, fixed_today: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _old_daily_notes("2026-10-01")
+    _feed_input(monkeypatch, "4", "9", "n")
+    run(_clocked_session("17:00"))
+    output = capsys.readouterr().out
+    assert output.index("No tasks yet.") < output.index("Znaleziono 1 plików")
+
+
+def test_retention_runs_when_leaving_conversation_and_only_once(
+    monkeypatch: pytest.MonkeyPatch, fixed_today: None
+) -> None:
+    old = _old_daily_notes("2026-10-01")[0]
+    # Only one "t": a second cleanup question at menu exit would run out of input.
+    _feed_input(monkeypatch, "7", "exit", "t", "9")
+    run(_clocked_session("17:00"))
+    assert not old.exists()
+
+
+def test_retention_does_not_write_a_day_summary(
+    monkeypatch: pytest.MonkeyPatch, fixed_today: None
+) -> None:
+    _old_daily_notes("2026-10-01")
+    summaries: list[str] = []
+    session = _clocked_session("17:00", summarizer=lambda log: summaries.append(log) or {})
+    _feed_input(monkeypatch, "3", "setup", "x", "9", "n")
+    run(session)
+    text = (Path("notes") / "2026-12-02.md").read_text(encoding="utf-8")
+    assert "[decyzja] Usunięcie 1 plików starszych niż 30 dni: nie" in text
+    assert "## Podsumowanie dnia" not in text
+    assert summaries == []
+
+
+def test_run_without_session_skips_retention(
+    monkeypatch: pytest.MonkeyPatch, fixed_today: None
+) -> None:
+    old = _old_daily_notes("2026-10-01")[0]
+    _feed_input(monkeypatch, "9")
+    run()
+    assert old.exists()
+
+
+def test_end_day_in_menu_creates_and_replaces_day_summary(monkeypatch: pytest.MonkeyPatch) -> None:
+    summary = {"agreed": ["A"], "done": ["B"], "open_questions": [], "next_steps": ["C"]}
+    session = _clocked_session("09:00", "09:01", "09:02", summarizer=lambda _log: summary)
+    _feed_input(monkeypatch, "3", "setup", "x", "/end-day", "/END-DAY", "9")
+    run(session)
+    text = (Path("notes") / "2026-12-02.md").read_text(encoding="utf-8")
+    assert text.count("## Podsumowanie dnia") == 1
+    assert "### Co ustaliliśmy\n\n- A" in text
+    assert text.count("[dzień] Zamknięcie dnia (/end-day)") == 2
+    assert text.index("[dzień] Zamknięcie dnia") < text.index("## Podsumowanie dnia")
+
+
+def test_end_day_in_conversation(monkeypatch: pytest.MonkeyPatch) -> None:
+    _mock_research(monkeypatch)
+    _feed_input(monkeypatch, "7", "szukaj: AI news", "/end-day", "exit", "9")
+    run(_session())
+    text = _session_text()
+    assert "## Podsumowanie dnia" in text
+    assert text.index("[rozmowa] Koniec trybu rozmowy") < text.index("## Podsumowanie dnia")
+
+
+def test_end_day_summarizes_entries_from_several_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
+    _feed_input(monkeypatch, "3", "rano", "x", "9")
+    run(_clocked_session("09:00"))
+    logs: list[str] = []
+    _feed_input(monkeypatch, "3", "wieczorem", "y", "/end-day", "9")
+    run(_clocked_session("18:00", summarizer=lambda log: logs.append(log) or {}))
+    assert len(logs) == 1
+    assert "[09:00] [zadanie] Utworzono zadanie „rano”" in logs[0]
+    assert "[18:00] [zadanie] Utworzono zadanie „wieczorem”" in logs[0]
+    assert "[18:00] [dzień] Zamknięcie dnia (/end-day)" in logs[0]
+
+
+def test_end_day_without_entries_today(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _feed_input(monkeypatch, "/end-day", "9")
+    run(_session())
+    assert "No entries today — nothing to summarize." in capsys.readouterr().out
+    assert not Path("notes").exists()
+
+
+def test_end_day_without_session(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _feed_input(monkeypatch, "/end-day", "9")
+    run()
+    assert "Error: no daily note in this run" in capsys.readouterr().out
+
+
+def test_menu_shows_end_day_command(capsys: pytest.CaptureFixture[str]) -> None:
+    show_menu()
+    assert "/end-day = zamknięcie dnia" in capsys.readouterr().out

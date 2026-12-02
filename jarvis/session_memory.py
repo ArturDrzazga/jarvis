@@ -161,8 +161,9 @@ class SessionMemory:
     All runs of the same day share one file: the first entry of the day creates
     it, later entries (also from later runs) are appended to its log. Entries
     are written immediately, so nothing is lost if Jarvis stops unexpectedly.
-    A run without entries leaves no file. Write errors are reported as
-    warnings and never stop Jarvis.
+    A run without entries leaves no file. The day summary is written only on
+    request (write_day_summary, used by /end-day). Write errors are reported
+    as warnings and never stop Jarvis.
     """
 
     def __init__(
@@ -184,7 +185,6 @@ class SessionMemory:
         self._summarizer = summarizer or summarize_with_agent
         self.entries: list[SessionEntry] = []
         self.path: Path | None = None
-        self._summarized_entries = 0
 
     @staticmethod
     def _header(day: date) -> str:
@@ -230,28 +230,37 @@ class SessionMemory:
             lines += [f"- {item}" for item in items]
         return "\n".join(lines) + "\n"
 
-    def write_summary(self) -> Path | None:
-        """Replace the summary section of the current daily note.
+    def today_note_path(self) -> Path:
+        """Return the path of today's daily note (it may not exist yet)."""
+        return daily_note_path(self._now().date(), self.folder)
 
-        The summary covers the whole day (entries from all runs in the note),
-        not only this run. Uses the summarizer; if it fails, falls back to a
-        summary built from the entries. Log entries are left untouched. Does
-        nothing for a run without entries, and does not rebuild a summary when
-        this run added no entries since the last one.
+    def write_day_summary(self, day: date | None = None) -> Path | None:
+        """Create or replace the "## Podsumowanie dnia" section of a daily note.
+
+        Called when the user closes the day (/end-day), not on every exit. The
+        summary covers every entry in the note, i.e. all Jarvis runs of that
+        day, also when this run logged nothing. Uses the summarizer; if it
+        fails, falls back to a summary built from the entries. Log entries are
+        left untouched and an existing summary is replaced, not duplicated.
+
+        Args:
+            day: Day to summarize; defaults to today.
 
         Returns:
-            Path to the daily note, or None if nothing was written.
+            Path to the daily note, or None if there was nothing to summarize
+            or the note could not be read or written.
         """
-        if not self.entries or self.path is None:
+        path = daily_note_path(day, self.folder) if day else self.today_note_path()
+        if not path.exists():
             return None
-        if self._summarized_entries == len(self.entries):
-            return self.path
         try:
-            log_part = _split_note(self.path.read_text(encoding="utf-8"))[0]
+            log_part = _split_note(path.read_text(encoding="utf-8"))[0]
         except OSError as error:
             print(f"Warning: could not read daily note ({error})")
             return None
         log_text = _log_section(log_part)
+        if not log_text.strip():
+            return None
         automatic = False
         try:
             summary = self._summarizer(log_text)
@@ -261,9 +270,8 @@ class SessionMemory:
             automatic = True
         text = f"{log_part.rstrip()}\n\n{self._summary_markdown(summary, automatic)}"
         try:
-            self.path.write_text(text, encoding="utf-8")
+            path.write_text(text, encoding="utf-8")
         except OSError as error:
             print(f"Warning: could not write daily summary ({error})")
             return None
-        self._summarized_entries = len(self.entries)
-        return self.path
+        return path
