@@ -11,12 +11,15 @@ MENU_OPTIONS: dict[str, str] = {
     "3": "Dodaj zadanie",
     "4": "Pokaż zadania",
     "5": "Uruchom Fridaya na zadaniu",
-    "6": "Wyjście",
+    "6": "Utwórz zadanie z opisu",
+    "7": "Wyjście",
 }
 
-EXIT_CHOICE = "6"
+EXIT_CHOICE = "7"
 TASKS_FOLDER = "tasks"
-WRITE_YES_ANSWERS = ("t", "tak", "y", "yes")
+YES_ANSWERS = ("t", "tak", "y", "yes")
+INVALID_TITLE_CHARS = '<>:"/\\|?*'
+MAX_TITLE_LENGTH = 60
 
 
 def show_menu() -> None:
@@ -88,14 +91,26 @@ def _select_task(titles: list[str]) -> str | None:
     return titles[int(answer) - 1]
 
 
+def _ask_yes(question: str) -> bool:
+    """Ask a yes/no question.
+
+    Args:
+        question: Prompt shown to the user.
+
+    Returns:
+        True only for an explicit yes; any other answer counts as no.
+    """
+    answer = input(question).strip().lower()
+    return answer in YES_ANSWERS
+
+
 def _ask_allow_write() -> bool:
     """Ask whether Friday may write files during this run.
 
     Returns:
         True only for an explicit yes; any other answer keeps Friday read-only.
     """
-    answer = input("Pozwolić Fridayowi na zapis plików? (t/n): ").strip().lower()
-    return answer in WRITE_YES_ANSWERS
+    return _ask_yes("Pozwolić Fridayowi na zapis plików? (t/n): ")
 
 
 def _save_report(task_title: str, report: str) -> None:
@@ -151,12 +166,91 @@ def run_friday_on_task() -> None:
     _save_report(title, report)
 
 
+def _clean_title(raw: str) -> str:
+    """Make a proposed task title safe to use as a file name.
+
+    Characters not allowed in Windows file names become spaces, whitespace is
+    collapsed, trailing dots and spaces are removed and the length is limited.
+
+    Args:
+        raw: Title proposed by Friday.
+
+    Returns:
+        The cleaned title; may be empty if nothing usable remains.
+    """
+    chars = (" " if ch in INVALID_TITLE_CHARS or ord(ch) < 32 else ch for ch in raw)
+    cleaned = " ".join("".join(chars).split())
+    return cleaned[:MAX_TITLE_LENGTH].rstrip(" .")
+
+
+def _unique_title(title: str, existing: list[str]) -> str:
+    """Return a title that does not clash with existing tasks.
+
+    Comparison ignores case, as file names do on Windows. A clash gets a
+    " (2)", " (3)", ... suffix, so an existing task is never overwritten.
+
+    Args:
+        title: Desired task title.
+        existing: Titles of tasks that already exist.
+
+    Returns:
+        The title itself or the first free numbered variant.
+    """
+    taken = {name.casefold() for name in existing}
+    candidate = title
+    counter = 2
+    while candidate.casefold() in taken:
+        candidate = f"{title} ({counter})"
+        counter += 1
+    return candidate
+
+
+def create_task_from_description() -> None:
+    """Turn a one-line description into a task with Friday's help.
+
+    Friday (read-only) drafts the title and body; Jarvis shows the draft and
+    saves it to the tasks folder only after the user approves.
+    """
+    description = input("Opisz zadanie jednym zdaniem: ").strip()
+    if not description:
+        print("Error: task description is empty")
+        return
+    print("Friday is drafting the task ...")
+    try:
+        draft = agent.draft_task(description)
+    # Any failure inside the SDK session must not crash the menu loop.
+    except Exception as error:  # noqa: BLE001
+        print(f"Error: Friday failed ({error})")
+        return
+    title = _clean_title(draft.title)
+    if not title:
+        print("Error: Friday returned an unusable task title")
+        return
+    title = _unique_title(title, tasks.list_tasks(TASKS_FOLDER))
+    print()
+    print("=== Task draft ===")
+    print(f"# {title}")
+    print()
+    print(draft.body)
+    print()
+    if not _ask_yes("Zapisać zadanie? (t/n): "):
+        print("Task not saved.")
+        return
+    try:
+        path = tasks.create_task(title, draft.body, folder=TASKS_FOLDER)
+    except (OSError, ValueError) as error:
+        print(f"Error: could not save task ({error})")
+        return
+    print(f"Task created: {path}")
+
+
 ACTIONS: dict[str, Callable[[], None]] = {
     "1": add_note,
     "2": show_notes,
     "3": add_task,
     "4": show_tasks,
     "5": run_friday_on_task,
+    "6": create_task_from_description,
 }
 
 

@@ -15,7 +15,13 @@ from claude_agent_sdk import (
 )
 
 from jarvis import agent
-from jarvis.agent import make_permission_handler, resolve_writable_path, run_friday
+from jarvis.agent import (
+    TaskDraft,
+    draft_task,
+    make_permission_handler,
+    resolve_writable_path,
+    run_friday,
+)
 
 
 def _result(text: str) -> ResultMessage:
@@ -207,3 +213,86 @@ def test_session_write_attempt_asks_before_writing(
     assert run_friday(str(task), allow_write=True, approve=approver) == "done"
     assert len(approver.calls) == 1
     assert isinstance(decisions[0], PermissionResultDeny)
+
+
+def _structured_result(data: Any) -> ResultMessage:
+    """Build a successful ResultMessage carrying structured output."""
+    return ResultMessage(
+        subtype="success",
+        duration_ms=1,
+        duration_api_ms=1,
+        is_error=False,
+        num_turns=1,
+        session_id="test-session",
+        structured_output=data,
+    )
+
+
+def _mock_structured_query(
+    monkeypatch: pytest.MonkeyPatch, data: Any
+) -> list[dict[str, Any]]:
+    """Replace query() with a fake returning structured output; record its arguments."""
+    calls: list[dict[str, Any]] = []
+
+    async def fake_query(*, prompt: str, options: Any) -> AsyncIterator[Any]:
+        calls.append({"prompt": prompt, "options": options})
+        yield _structured_result(data)
+
+    monkeypatch.setattr(agent, "query", fake_query)
+    return calls
+
+
+def test_draft_task_returns_title_and_body(
+    monkeypatch: pytest.MonkeyPatch, task: Path
+) -> None:
+    _mock_structured_query(monkeypatch, {"title": " Zasady projektu ", "body": " Zrób to. "})
+    assert draft_task("Podsumuj CLAUDE.md") == TaskDraft(title="Zasady projektu", body="Zrób to.")
+
+
+def test_draft_task_is_read_only_with_structured_output(
+    monkeypatch: pytest.MonkeyPatch, task: Path
+) -> None:
+    calls = _mock_structured_query(monkeypatch, {"title": "T", "body": "B"})
+    draft_task("Podsumuj CLAUDE.md")
+    options = calls[0]["options"]
+    assert options.tools == ["Read", "Glob", "Grep"]
+    assert options.can_use_tool is None
+    assert options.output_format == {
+        "type": "json_schema",
+        "schema": agent.TASK_DRAFT_SCHEMA,
+    }
+    assert "Podsumuj CLAUDE.md" in calls[0]["prompt"]
+    assert "Do not perform the task" in calls[0]["prompt"]
+
+
+@pytest.mark.parametrize("description", ["", "   "])
+def test_draft_task_rejects_empty_description(
+    monkeypatch: pytest.MonkeyPatch, task: Path, description: str
+) -> None:
+    calls = _mock_structured_query(monkeypatch, {"title": "T", "body": "B"})
+    with pytest.raises(ValueError, match="empty"):
+        draft_task(description)
+    assert calls == []
+
+
+@pytest.mark.parametrize("data", [
+    None,
+    "not a dict",
+    {"title": "T"},
+    {"title": "", "body": "B"},
+    {"title": "T", "body": "   "},
+])
+def test_draft_task_rejects_incomplete_draft(
+    monkeypatch: pytest.MonkeyPatch, task: Path, data: Any
+) -> None:
+    _mock_structured_query(monkeypatch, data)
+    with pytest.raises(RuntimeError, match="task draft"):
+        draft_task("Podsumuj CLAUDE.md")
+
+
+def test_draft_task_rejects_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _mock_structured_query(monkeypatch, {"title": "T", "body": "B"})
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "dummy-value-for-test")
+    with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY"):
+        draft_task("Podsumuj CLAUDE.md")
+    assert calls == []

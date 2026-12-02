@@ -3,6 +3,7 @@
 import asyncio
 import os
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -23,12 +24,29 @@ WRITABLE_DIRS = ("tasks", "notes")
 MAX_TURNS = 20
 API_KEY_VARIABLES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 PREVIEW_CHARS = 2000
+TASK_DRAFT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string"},
+        "body": {"type": "string"},
+    },
+    "required": ["title", "body"],
+    "additionalProperties": False,
+}
 
 PermissionResult = PermissionResultAllow | PermissionResultDeny
 ApprovalCallback = Callable[[str, dict[str, Any]], bool]
 PermissionHandler = Callable[
     [str, dict[str, Any], ToolPermissionContext], Awaitable[PermissionResult]
 ]
+
+
+@dataclass(frozen=True)
+class TaskDraft:
+    """A task proposed by Friday: a short title and an instruction body."""
+
+    title: str
+    body: str
 
 
 def _load_friday_prompt() -> str:
@@ -182,17 +200,29 @@ def _build_options(allow_write: bool, approve: ApprovalCallback) -> ClaudeAgentO
     )
 
 
-async def _run(prompt: str, options: ClaudeAgentOptions) -> str:
-    """Run one Friday session and return its final report."""
-    report: str | None = None
+async def _final_result(prompt: str, options: ClaudeAgentOptions) -> ResultMessage:
+    """Run one Friday session and return its final result message.
+
+    Raises:
+        RuntimeError: If the session ends with an error or without a result.
+    """
+    result: ResultMessage | None = None
     async for message in query(prompt=prompt, options=options):
         if isinstance(message, ResultMessage):
             if message.is_error:
                 raise RuntimeError(f"Friday finished with an error: {message.subtype}")
-            report = message.result
-    if report is None:
+            result = message
+    if result is None:
+        raise RuntimeError("Friday finished without a result.")
+    return result
+
+
+async def _run(prompt: str, options: ClaudeAgentOptions) -> str:
+    """Run one Friday session and return its final report."""
+    result = await _final_result(prompt, options)
+    if result.result is None:
         raise RuntimeError("Friday finished without a report.")
-    return report
+    return result.result
 
 
 def run_friday(
@@ -237,3 +267,49 @@ def run_friday(
         )
     options = _build_options(allow_write, approve or ask_in_terminal)
     return asyncio.run(_run(prompt, options))
+
+
+def draft_task(description: str) -> TaskDraft:
+    """Ask Friday to turn a one-line request into a task draft.
+
+    Friday runs read-only (Read, Glob, Grep) and may read the repository to
+    make the task precise, but it does not perform the task and writes
+    nothing. Saving the draft is left to the caller. Authentication uses the
+    existing Claude Code login (claude.ai subscription).
+
+    Args:
+        description: One-line description of what should be done.
+
+    Returns:
+        The proposed task title and body.
+
+    Raises:
+        ValueError: If the description is empty.
+        RuntimeError: If an API key is set, the session ends with an error,
+            or Friday returns an incomplete draft.
+    """
+    description = description.strip()
+    if not description:
+        raise ValueError("Task description is empty")
+    _ensure_subscription_auth()
+    prompt = (
+        "Turn the following one-line request into a task for Friday. "
+        "Do not perform the task and do not change any files; you may read "
+        "the repository to make the task precise. Return a short title "
+        "(3-5 words, usable as a file name) and a body with a clear, "
+        "self-contained instruction for Friday. Write both in Polish.\n\n"
+        f"Request: {description}"
+    )
+    options = replace(
+        _build_options(allow_write=False, approve=ask_in_terminal),
+        output_format={"type": "json_schema", "schema": TASK_DRAFT_SCHEMA},
+    )
+    result = asyncio.run(_final_result(prompt, options))
+    data = result.structured_output
+    if not isinstance(data, dict):
+        raise RuntimeError("Friday returned no task draft.")
+    title = str(data.get("title", "")).strip()
+    body = str(data.get("body", "")).strip()
+    if not title or not body:
+        raise RuntimeError("Friday returned an incomplete task draft.")
+    return TaskDraft(title=title, body=body)

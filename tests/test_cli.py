@@ -5,9 +5,10 @@ from pathlib import Path
 import pytest
 
 from jarvis import obsidian
+from jarvis.agent import TaskDraft
 from jarvis.cli import get_choice, run, show_menu
 from jarvis.notes import load_note, save_note
-from jarvis.tasks import create_task, load_task
+from jarvis.tasks import create_task, list_tasks, load_task
 
 
 @pytest.fixture(autouse=True)
@@ -44,7 +45,8 @@ def test_show_menu_prints_all_options(capsys: pytest.CaptureFixture[str]) -> Non
     show_menu()
     output = capsys.readouterr().out
     for label in ["1. Dodaj notatkę", "2. Pokaż notatki", "3. Dodaj zadanie",
-                  "4. Pokaż zadania", "5. Uruchom Fridaya na zadaniu", "6. Wyjście"]:
+                  "4. Pokaż zadania", "5. Uruchom Fridaya na zadaniu",
+                  "6. Utwórz zadanie z opisu", "7. Wyjście"]:
         assert label in output
 
 
@@ -56,7 +58,7 @@ def test_get_choice_returns_stripped_input(monkeypatch: pytest.MonkeyPatch) -> N
 def test_run_invalid_choice_then_exit(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _feed_input(monkeypatch, "9", "6")
+    _feed_input(monkeypatch, "9", "7")
     run()
     assert "Invalid choice" in capsys.readouterr().out
 
@@ -64,7 +66,7 @@ def test_run_invalid_choice_then_exit(
 def test_add_note_saves_note(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _feed_input(monkeypatch, "1", "Idea", "Zażółć gęślą jaźń", "6")
+    _feed_input(monkeypatch, "1", "Idea", "Zażółć gęślą jaźń", "7")
     run()
     assert load_note("Idea") == "Zażółć gęślą jaźń"
     assert "Note saved:" in capsys.readouterr().out
@@ -75,7 +77,7 @@ def test_show_notes_lists_titles(
 ) -> None:
     save_note("b", "2")
     save_note("a", "1")
-    _feed_input(monkeypatch, "2", "6")
+    _feed_input(monkeypatch, "2", "7")
     run()
     output = capsys.readouterr().out
     assert "- a\n- b" in output
@@ -84,7 +86,7 @@ def test_show_notes_lists_titles(
 def test_show_notes_empty(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _feed_input(monkeypatch, "2", "6")
+    _feed_input(monkeypatch, "2", "7")
     run()
     assert "No notes yet." in capsys.readouterr().out
 
@@ -92,7 +94,7 @@ def test_show_notes_empty(
 def test_add_task_creates_task(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _feed_input(monkeypatch, "3", "setup", "Install dependencies", "6")
+    _feed_input(monkeypatch, "3", "setup", "Install dependencies", "7")
     run()
     assert load_task("setup") == "# setup\n\nInstall dependencies"
     assert "Task created:" in capsys.readouterr().out
@@ -102,7 +104,7 @@ def test_show_tasks_lists_titles(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     create_task("deploy", "x")
-    _feed_input(monkeypatch, "4", "6")
+    _feed_input(monkeypatch, "4", "7")
     run()
     assert "- deploy" in capsys.readouterr().out
 
@@ -110,7 +112,7 @@ def test_show_tasks_lists_titles(
 def test_show_tasks_empty(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _feed_input(monkeypatch, "4", "6")
+    _feed_input(monkeypatch, "4", "7")
     run()
     assert "No tasks yet." in capsys.readouterr().out
 
@@ -118,7 +120,7 @@ def test_show_tasks_empty(
 def test_invalid_title_shows_error_and_continues(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _feed_input(monkeypatch, "1", "../evil", "x", "6")
+    _feed_input(monkeypatch, "1", "../evil", "x", "7")
     run()
     assert "Error: Invalid note title" in capsys.readouterr().out
 
@@ -130,7 +132,7 @@ def test_file_not_found_shows_error_and_continues(
         raise FileNotFoundError(2, "No such file", "notes")
 
     monkeypatch.setattr("jarvis.notes.list_notes", _raise)
-    _feed_input(monkeypatch, "2", "6")
+    _feed_input(monkeypatch, "2", "7")
     run()
     assert "Error: file not found (notes)" in capsys.readouterr().out
 
@@ -141,7 +143,7 @@ def test_run_friday_option_calls_agent_with_task_path(
     create_task("alpha", "a")
     create_task("beta", "b")
     calls = _mock_run_friday(monkeypatch, report="Plan from Friday")
-    _feed_input(monkeypatch, "5", "2", "n", "6")
+    _feed_input(monkeypatch, "5", "2", "n", "7")
     run()
     assert calls == [(str(Path("tasks") / "beta.md"), False)]
     assert "Plan from Friday" in capsys.readouterr().out
@@ -151,7 +153,7 @@ def test_run_friday_option_without_tasks(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     calls = _mock_run_friday(monkeypatch)
-    _feed_input(monkeypatch, "5", "6")
+    _feed_input(monkeypatch, "5", "7")
     run()
     assert calls == []
     assert "No tasks yet." in capsys.readouterr().out
@@ -164,7 +166,7 @@ def test_run_friday_option_invalid_number(
     create_task("alpha", "a")
     create_task("beta", "b")
     calls = _mock_run_friday(monkeypatch)
-    _feed_input(monkeypatch, "5", answer, "6")
+    _feed_input(monkeypatch, "5", answer, "7")
     run()
     assert calls == []
     assert "Invalid task number" in capsys.readouterr().out
@@ -179,7 +181,7 @@ def test_run_friday_option_handles_agent_error(
         raise RuntimeError("session failed")
 
     monkeypatch.setattr("jarvis.agent.run_friday", failing_run_friday)
-    _feed_input(monkeypatch, "5", "1", "n", "6")
+    _feed_input(monkeypatch, "5", "1", "n", "7")
     run()
     assert "Error: Friday failed (session failed)" in capsys.readouterr().out
 
@@ -199,7 +201,7 @@ def test_run_friday_option_passes_allow_write(
 ) -> None:
     create_task("alpha", "a")
     calls = _mock_run_friday(monkeypatch)
-    _feed_input(monkeypatch, "5", "1", answer, "6")
+    _feed_input(monkeypatch, "5", "1", answer, "7")
     run()
     assert calls == [(str(Path("tasks") / "alpha.md"), expected)]
 
@@ -209,7 +211,7 @@ def test_run_friday_option_announces_write_mode(
 ) -> None:
     create_task("alpha", "a")
     _mock_run_friday(monkeypatch)
-    _feed_input(monkeypatch, "5", "1", "t", "6")
+    _feed_input(monkeypatch, "5", "1", "t", "7")
     run()
     assert "Write mode on: tasks/ and notes/ only" in capsys.readouterr().out
 
@@ -219,7 +221,7 @@ def test_run_friday_option_read_only_has_no_write_notice(
 ) -> None:
     create_task("alpha", "a")
     _mock_run_friday(monkeypatch)
-    _feed_input(monkeypatch, "5", "1", "n", "6")
+    _feed_input(monkeypatch, "5", "1", "n", "7")
     run()
     assert "Write mode on" not in capsys.readouterr().out
 
@@ -236,7 +238,7 @@ def test_run_friday_option_saves_report_to_obsidian(
         return "vault/Jarvis/Friday/report.md"
 
     monkeypatch.setattr("jarvis.obsidian.save_friday_report", fake_save_friday_report)
-    _feed_input(monkeypatch, "5", "1", "n", "6")
+    _feed_input(monkeypatch, "5", "1", "n", "7")
     run()
     assert saved == [("alpha", "Plan from Friday")]
     assert "Report saved to Obsidian: vault/Jarvis/Friday/report.md" in capsys.readouterr().out
@@ -250,7 +252,7 @@ def test_run_friday_option_writes_to_vault_not_notes(
     monkeypatch.setenv(obsidian.VAULT_ENV_VARIABLE, str(vault))
     create_task("alpha", "a")
     _mock_run_friday(monkeypatch, report="Plan from Friday")
-    _feed_input(monkeypatch, "5", "1", "n", "6")
+    _feed_input(monkeypatch, "5", "1", "n", "7")
     run()
     reports = list((vault / "Jarvis" / "Friday").glob("Raport Fridaya - alpha *.md"))
     assert len(reports) == 1
@@ -263,7 +265,7 @@ def test_run_friday_option_vault_not_set_still_shows_report(
 ) -> None:
     create_task("alpha", "a")
     _mock_run_friday(monkeypatch, report="Plan from Friday")
-    _feed_input(monkeypatch, "5", "1", "n", "6")
+    _feed_input(monkeypatch, "5", "1", "n", "7")
     run()
     output = capsys.readouterr().out
     assert "Plan from Friday" in output
@@ -281,8 +283,138 @@ def test_run_friday_option_shows_report_when_save_fails(
         raise PermissionError("access denied")
 
     monkeypatch.setattr("jarvis.obsidian.save_friday_report", failing_save)
-    _feed_input(monkeypatch, "5", "1", "n", "6")
+    _feed_input(monkeypatch, "5", "1", "n", "7")
     run()
     output = capsys.readouterr().out
     assert "Plan from Friday" in output
     assert "Error: could not save report to Obsidian (access denied)" in output
+
+
+DESCRIPTION = "Przeczytaj CLAUDE.md i podsumuj zasady projektu"
+DRAFT_BODY = "Przeczytaj plik CLAUDE.md i wypisz najważniejsze zasady projektu."
+
+
+def _mock_draft_task(
+    monkeypatch: pytest.MonkeyPatch, title: str = "Zasady projektu", body: str = DRAFT_BODY
+) -> list[str]:
+    """Replace agent.draft_task with a fake and return the received descriptions."""
+    calls: list[str] = []
+
+    def fake_draft_task(description: str) -> TaskDraft:
+        calls.append(description)
+        return TaskDraft(title=title, body=body)
+
+    monkeypatch.setattr("jarvis.agent.draft_task", fake_draft_task)
+    return calls
+
+
+def test_create_task_option_saves_approved_draft(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    drafted = _mock_draft_task(monkeypatch)
+    created: list[tuple[str, str, str]] = []
+
+    def fake_create_task(title: str, description: str, folder: str = "tasks") -> str:
+        created.append((title, description, folder))
+        return str(Path(folder) / f"{title}.md")
+
+    monkeypatch.setattr("jarvis.tasks.create_task", fake_create_task)
+    _feed_input(monkeypatch, "6", DESCRIPTION, "t", "7")
+    run()
+    assert drafted == [DESCRIPTION]
+    assert created == [("Zasady projektu", DRAFT_BODY, "tasks")]
+    assert "Task created:" in capsys.readouterr().out
+
+
+def test_create_task_option_writes_task_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    _mock_draft_task(monkeypatch)
+    _feed_input(monkeypatch, "6", DESCRIPTION, "t", "7")
+    run()
+    assert load_task("Zasady projektu") == f"# Zasady projektu\n\n{DRAFT_BODY}"
+
+
+def test_create_task_option_shows_draft_before_asking(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _mock_draft_task(monkeypatch)
+    _feed_input(monkeypatch, "6", DESCRIPTION, "n", "7")
+    run()
+    output = capsys.readouterr().out
+    assert "# Zasady projektu" in output
+    assert DRAFT_BODY in output
+
+
+@pytest.mark.parametrize("answer", ["n", "", "nie", "x"])
+def test_create_task_option_rejected_draft_is_not_saved(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answer: str
+) -> None:
+    _mock_draft_task(monkeypatch)
+    _feed_input(monkeypatch, "6", DESCRIPTION, answer, "7")
+    run()
+    assert list_tasks() == []
+    assert "Task not saved." in capsys.readouterr().out
+
+
+def test_create_task_option_empty_description(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    drafted = _mock_draft_task(monkeypatch)
+    _feed_input(monkeypatch, "6", "   ", "7")
+    run()
+    assert drafted == []
+    assert "Error: task description is empty" in capsys.readouterr().out
+
+
+def test_create_task_option_handles_friday_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def failing_draft_task(description: str) -> TaskDraft:
+        raise RuntimeError("session failed")
+
+    monkeypatch.setattr("jarvis.agent.draft_task", failing_draft_task)
+    _feed_input(monkeypatch, "6", DESCRIPTION, "7")
+    run()
+    assert "Error: Friday failed (session failed)" in capsys.readouterr().out
+    assert list_tasks() == []
+
+
+def test_create_task_option_handles_save_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _mock_draft_task(monkeypatch)
+
+    def failing_create_task(title: str, description: str, folder: str = "tasks") -> str:
+        raise PermissionError("access denied")
+
+    monkeypatch.setattr("jarvis.tasks.create_task", failing_create_task)
+    _feed_input(monkeypatch, "6", DESCRIPTION, "t", "7")
+    run()
+    assert "Error: could not save task (access denied)" in capsys.readouterr().out
+
+
+def test_create_task_option_cleans_title(monkeypatch: pytest.MonkeyPatch) -> None:
+    _mock_draft_task(monkeypatch, title='Zasady: "projektu"/podsumowanie?. ')
+    _feed_input(monkeypatch, "6", DESCRIPTION, "t", "7")
+    run()
+    assert list_tasks() == ["Zasady projektu podsumowanie"]
+
+
+def test_create_task_option_unusable_title(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _mock_draft_task(monkeypatch, title="???")
+    _feed_input(monkeypatch, "6", DESCRIPTION, "7")
+    run()
+    assert "Error: Friday returned an unusable task title" in capsys.readouterr().out
+    assert list_tasks() == []
+
+
+def test_create_task_option_never_overwrites_existing_task(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    create_task("zasady projektu", "old")
+    _mock_draft_task(monkeypatch)
+    _feed_input(monkeypatch, "6", DESCRIPTION, "t", "7")
+    run()
+    assert load_task("zasady projektu") == "# zasady projektu\n\nold"
+    assert load_task("Zasady projektu (2)") == f"# Zasady projektu (2)\n\n{DRAFT_BODY}"
