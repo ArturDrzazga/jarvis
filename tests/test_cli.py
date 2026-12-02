@@ -6,10 +6,12 @@ from typing import Any
 
 import pytest
 
+from jarvis import agent as agent_module
 from jarvis import obsidian
 from jarvis.agent import TaskDraft
 from jarvis.cli import get_choice, offer_cleanup, run, show_menu
 from jarvis.notes import load_note, save_note
+from jarvis.permissions import decide
 from jarvis.research import ResearchResult, Source
 from jarvis.session_memory import SessionMemory
 from jarvis.tasks import create_task, list_tasks, load_task
@@ -37,7 +39,9 @@ def _mock_run_friday(
     """Replace agent.run_friday with a fake and return the recorded (path, allow_write) calls."""
     calls: list[tuple[str, bool]] = []
 
-    def fake_run_friday(task_path: str, allow_write: bool = False, approve: Any = None) -> str:
+    def fake_run_friday(
+        task_path: str, allow_write: bool = False, approve: Any = None, notify: Any = None
+    ) -> str:
         calls.append((task_path, allow_write))
         return report
 
@@ -182,7 +186,9 @@ def test_run_friday_option_handles_agent_error(
 ) -> None:
     create_task("alpha", "a")
 
-    def failing_run_friday(task_path: str, allow_write: bool = False, approve: Any = None) -> str:
+    def failing_run_friday(
+        task_path: str, allow_write: bool = False, approve: Any = None, notify: Any = None
+    ) -> str:
         raise RuntimeError("session failed")
 
     monkeypatch.setattr("jarvis.agent.run_friday", failing_run_friday)
@@ -218,7 +224,7 @@ def test_run_friday_option_announces_write_mode(
     _mock_run_friday(monkeypatch)
     _feed_input(monkeypatch, "5", "1", "t", "9")
     run()
-    assert "Write mode on: tasks/ and notes/ only" in capsys.readouterr().out
+    assert "Write mode on: tasks/ and notes/ automatically" in capsys.readouterr().out
 
 
 def test_run_friday_option_read_only_has_no_write_notice(
@@ -542,7 +548,9 @@ def test_conversation_friday_error_continues(
 ) -> None:
     _mock_draft_task(monkeypatch)
 
-    def failing_run_friday(task_path: str, allow_write: bool = False, approve: Any = None) -> str:
+    def failing_run_friday(
+        task_path: str, allow_write: bool = False, approve: Any = None, notify: Any = None
+    ) -> str:
         raise RuntimeError("session failed")
 
     monkeypatch.setattr("jarvis.agent.run_friday", failing_run_friday)
@@ -704,13 +712,21 @@ def test_session_records_manual_task(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "[zadanie] Utworzono zadanie „setup” ręcznie" in _session_text()
 
 
-def test_session_records_friday_write_approvals(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_session_records_friday_approvals_blocks_and_automatic_writes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     create_task("alpha", "a")
-    monkeypatch.setattr("jarvis.agent.ask_in_terminal", lambda tool, data: False)
+    monkeypatch.setattr("jarvis.agent.ask_in_terminal", lambda decision: False)
 
-    def fake_run_friday(task_path: str, allow_write: bool = False, approve: Any = None) -> str:
-        # Simulate Friday asking to write one file during the session.
-        approve("Write", {"file_path": "notes/plan.md", "content": "x"})
+    def fake_run_friday(
+        task_path: str, allow_write: bool = False, approve: Any = None, notify: Any = None
+    ) -> str:
+        # Simulate Friday's tool calls being classified by the policy during the session.
+        root = agent_module.REPO_ROOT
+        approve(decide("Edit", {"file_path": "jarvis/cli.py"}, root, True))
+        notify(decide("Write", {"file_path": "notes/plan.md", "content": "x"}, root, True))
+        notify(decide("Bash", {"command": "git push"}, root, True))
+        notify(decide("Read", {"file_path": "README.md"}, root, True))
         return "report"
 
     monkeypatch.setattr("jarvis.agent.run_friday", fake_run_friday)
@@ -718,7 +734,10 @@ def test_session_records_friday_write_approvals(monkeypatch: pytest.MonkeyPatch)
     run(_session())
     text = _session_text()
     assert "[decyzja] Zapis plików przez Fridaya przy zadaniu „alpha”: tak" in text
-    assert "[decyzja] Zapis Fridaya (Write) do notes/plan.md: odrzucono" in text
+    assert "[decyzja] Friday: Edytuj plik — jarvis/cli.py: odrzucono" in text
+    assert "[Friday] Automatycznie: Utwórz lub nadpisz plik — notes/plan.md" in text
+    assert "[Friday] Zablokowano: Uruchom polecenie (push) — git push (Friday nigdy nie wykonuje pusha" in text
+    assert "README.md" not in text
 
 
 def test_session_without_events_leaves_no_file(monkeypatch: pytest.MonkeyPatch) -> None:

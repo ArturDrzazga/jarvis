@@ -19,9 +19,10 @@ from jarvis.agent import (
     TaskDraft,
     draft_task,
     make_permission_handler,
-    resolve_writable_path,
+    make_policy_hook,
     run_friday,
 )
+from jarvis.permissions import Decision, Status
 
 
 def _result(text: str) -> ResultMessage:
@@ -61,26 +62,48 @@ def captured(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
 
 class Approver:
-    """Fake approval function that records calls and returns a fixed answer."""
+    """Fake approval function that records decisions and returns a fixed answer."""
 
     def __init__(self, answer: bool) -> None:
         self.answer = answer
-        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.calls: list[Decision] = []
 
-    def __call__(self, tool_name: str, tool_input: dict[str, Any]) -> bool:
-        self.calls.append((tool_name, tool_input))
+    def __call__(self, decision: Decision) -> bool:
+        self.calls.append(decision)
         return self.answer
 
 
-def _decide(approver: Approver, tool_name: str, tool_input: dict[str, Any]) -> Any:
-    """Run the permission handler once and return its decision."""
-    handler = make_permission_handler(approver)
+def _handle(
+    approver: Approver,
+    tool_name: str,
+    tool_input: dict[str, Any],
+    allow_write: bool = True,
+    notices: list[Decision] | None = None,
+) -> Any:
+    """Run the permission handler once and return its result."""
+    sink = notices if notices is not None else []
+    handler = make_permission_handler(approver, allow_write, sink.append)
     return asyncio.run(handler(tool_name, tool_input, ToolPermissionContext()))
+
+
+def _hook(tool_name: str, tool_input: dict[str, Any], allow_write: bool = True) -> dict[str, Any]:
+    """Run the PreToolUse policy hook once and return its output."""
+    hook = make_policy_hook(allow_write, lambda decision: None)
+    data = {"hook_event_name": "PreToolUse", "tool_name": tool_name, "tool_input": tool_input}
+    return asyncio.run(hook(data, "id", {}))
+
+
+def _verdict(output: dict[str, Any]) -> str | None:
+    """Return the permission decision of a hook output, or None for no decision."""
+    return output.get("hookSpecificOutput", {}).get("permissionDecision")
+
+
+# --- run_friday -------------------------------------------------------------------
 
 
 def test_run_friday_signature() -> None:
     signature = inspect.signature(run_friday)
-    assert list(signature.parameters) == ["task_path", "allow_write", "approve"]
+    assert list(signature.parameters) == ["task_path", "allow_write", "approve", "notify"]
     assert signature.parameters["task_path"].annotation is str
     assert signature.parameters["allow_write"].default is False
     assert signature.return_annotation is str
@@ -121,98 +144,202 @@ def test_run_friday_is_read_only_by_default(
     run_friday(str(task))
     options = captured[0]["options"]
     assert options.tools == ["Read", "Glob", "Grep"]
-    assert "Write" not in options.allowed_tools
-    assert "Edit" not in options.allowed_tools
-    assert options.can_use_tool is None
+    assert options.allowed_tools == []
+    assert options.can_use_tool is not None
+    assert "PreToolUse" in options.hooks
 
 
-def test_run_friday_with_write_has_write_and_edit(
+def test_run_friday_write_mode_adds_write_edit_and_bash(
     task: Path, captured: list[dict[str, Any]]
 ) -> None:
     run_friday(str(task), allow_write=True, approve=Approver(False))
     options = captured[0]["options"]
-    assert "Write" in options.tools
-    assert "Edit" in options.tools
-    # Writes must never be auto-allowed; they go through the permission handler.
-    assert "Write" not in options.allowed_tools
-    assert "Edit" not in options.allowed_tools
-    assert options.can_use_tool is not None
+    assert options.tools == ["Read", "Glob", "Grep", "Write", "Edit", "Bash"]
+    # Nothing is pre-allowed: every call passes the policy hook and handler.
+    assert options.allowed_tools == []
     assert options.permission_mode == "default"
-    assert "tasks/, notes/" in captured[0]["prompt"]
+    matcher = options.hooks["PreToolUse"][0]
+    assert matcher.matcher is None
+    assert matcher.on_failure == "block"
+    prompt = captured[0]["prompt"]
+    assert "tasks/ and notes/" in prompt
+    assert "never git push" in prompt
 
 
-def test_write_in_allowed_dir_needs_approval_and_is_denied_when_rejected() -> None:
-    approver = Approver(False)
-    tool_input = {"file_path": "tasks/plan.md", "content": "x"}
-    decision = _decide(approver, "Write", tool_input)
-    assert isinstance(decision, PermissionResultDeny)
-    assert approver.calls == [("Write", tool_input)]
-
-
-def test_write_in_allowed_dir_is_allowed_after_approval() -> None:
-    approver = Approver(True)
-    decision = _decide(approver, "Edit", {
-        "file_path": str(agent.REPO_ROOT / "notes" / "idea.md"),
-        "old_string": "a",
-        "new_string": "b",
-    })
-    assert isinstance(decision, PermissionResultAllow)
-    assert len(approver.calls) == 1
-
-
-@pytest.mark.parametrize("file_path", [
-    "jarvis/agent.py",
-    ".env",
-    "tasks",
-    "tasks/../jarvis/cli.py",
-    "../outside.md",
-    "C:/Windows/System32/drivers/etc/hosts",
-    "",
-])
-def test_write_outside_allowed_dirs_is_denied_without_asking(file_path: str) -> None:
-    approver = Approver(True)
-    decision = _decide(approver, "Write", {"file_path": file_path, "content": "x"})
-    assert isinstance(decision, PermissionResultDeny)
-    assert approver.calls == []
-
-
-def test_read_tools_are_allowed_without_asking() -> None:
-    approver = Approver(False)
-    decision = _decide(approver, "Read", {"file_path": "jarvis/agent.py"})
-    assert isinstance(decision, PermissionResultAllow)
-    assert approver.calls == []
-
-
-def test_other_tools_are_denied() -> None:
-    approver = Approver(True)
-    decision = _decide(approver, "Bash", {"command": "echo hi"})
-    assert isinstance(decision, PermissionResultDeny)
-    assert approver.calls == []
-
-
-def test_resolve_writable_path_accepts_nested_file() -> None:
-    path = resolve_writable_path("notes/sub/idea.md")
-    assert path == (agent.REPO_ROOT / "notes" / "sub" / "idea.md").resolve()
-
-
-def test_session_write_attempt_asks_before_writing(
+def test_session_can_read_its_own_task_file_outside_the_repo(
     monkeypatch: pytest.MonkeyPatch, task: Path
 ) -> None:
-    decisions: list[Any] = []
+    results: list[Any] = []
 
     async def fake_query(*, prompt: str, options: Any) -> AsyncIterator[Any]:
-        # Simulate Friday trying to write a file during the session.
-        decision = await options.can_use_tool(
-            "Write", {"file_path": "tasks/new.md", "content": "x"}, ToolPermissionContext()
-        )
-        decisions.append(decision)
+        results.append(await options.can_use_tool("Read", {"file_path": str(task)}, ToolPermissionContext()))
+        results.append(await options.can_use_tool(
+            "Read", {"file_path": str(task.parent / "other.md")}, ToolPermissionContext()
+        ))
+        yield _result("done")
+
+    monkeypatch.setattr(agent, "query", fake_query)
+    run_friday(str(task), notify=lambda decision: None)
+    assert isinstance(results[0], PermissionResultAllow)
+    assert isinstance(results[1], PermissionResultDeny)
+
+
+# --- required scenarios -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("file_path", ["tasks/plan.md", "notes/sub/idea.md"])
+def test_write_in_tasks_and_notes_needs_no_approval(file_path: str) -> None:
+    approver = Approver(False)
+    notices: list[Decision] = []
+    result = _handle(approver, "Write", {"file_path": file_path, "content": "x"}, notices=notices)
+    assert isinstance(result, PermissionResultAllow)
+    assert approver.calls == []
+    assert notices[0].status is Status.AUTOMATIC
+
+
+@pytest.mark.parametrize("file_path", ["jarvis/agent.py", "docs/PROJECT_NOTES.md", "requirements.txt"])
+def test_write_in_code_needs_approval(file_path: str) -> None:
+    rejecting = Approver(False)
+    result = _handle(rejecting, "Edit", {"file_path": file_path, "old_string": "a", "new_string": "b"})
+    assert isinstance(result, PermissionResultDeny)
+    assert "rejected" in result.message
+    assert rejecting.calls[0].status is Status.NEEDS_APPROVAL
+    accepting = Approver(True)
+    result = _handle(accepting, "Edit", {"file_path": file_path, "old_string": "a", "new_string": "b"})
+    assert isinstance(result, PermissionResultAllow)
+    assert len(accepting.calls) == 1
+
+
+@pytest.mark.parametrize("command", ["rm tasks/old.md", "git rm notes/x.md", "del tasks\\old.md"])
+def test_deleting_a_file_needs_approval(command: str) -> None:
+    approver = Approver(False)
+    result = _handle(approver, "Bash", {"command": command, "description": "Usuwam stary plik"})
+    assert isinstance(result, PermissionResultDeny)
+    decision = approver.calls[0]
+    assert decision.category == "usuwanie"
+    assert decision.description == "Usuwam stary plik"
+    assert "Status: wymaga zatwierdzenia" in decision.message()
+
+
+@pytest.mark.parametrize(("tool_name", "tool_input"), [
+    ("Read", {"file_path": ".env"}),
+    ("Read", {"file_path": "config/.env.local"}),
+    ("Write", {"file_path": ".env", "content": "KEY=1"}),
+    ("Edit", {"file_path": ".env", "old_string": "a", "new_string": "b"}),
+    ("Grep", {"pattern": "KEY", "path": ".env"}),
+    ("Glob", {"pattern": "**/.env"}),
+    ("Bash", {"command": "cat .env"}),
+])
+def test_env_is_blocked_even_with_approval(tool_name: str, tool_input: dict[str, Any]) -> None:
+    approver = Approver(True)
+    result = _handle(approver, tool_name, tool_input)
+    assert isinstance(result, PermissionResultDeny)
+    assert approver.calls == []
+    assert _verdict(_hook(tool_name, tool_input)) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "git push",
+    "git push origin main",
+    "git commit -m x && git push",
+    "git -C . push --force",
+])
+def test_push_is_blocked_even_with_approval(command: str) -> None:
+    approver = Approver(True)
+    result = _handle(approver, "Bash", {"command": command})
+    assert isinstance(result, PermissionResultDeny)
+    assert approver.calls == []
+
+
+# --- other zones ------------------------------------------------------------------
+
+
+def test_reads_inside_the_repo_are_automatic_and_silent() -> None:
+    approver = Approver(False)
+    notices: list[Decision] = []
+    result = _handle(approver, "Read", {"file_path": "jarvis/agent.py"}, allow_write=False, notices=notices)
+    assert isinstance(result, PermissionResultAllow)
+    assert approver.calls == []
+    assert _hook("Read", {"file_path": "jarvis/agent.py"}, allow_write=False) == {}
+
+
+@pytest.mark.parametrize("file_path", ["../outside.md", "C:/Windows/System32/drivers/etc/hosts"])
+def test_outside_the_repo_is_blocked_for_reads_and_writes(file_path: str) -> None:
+    for tool_name in ("Read", "Write"):
+        approver = Approver(True)
+        result = _handle(approver, tool_name, {"file_path": file_path, "content": "x"})
+        assert isinstance(result, PermissionResultDeny)
+        assert approver.calls == []
+
+
+def test_read_only_mode_blocks_writes_and_commands() -> None:
+    approver = Approver(True)
+    for tool_name, tool_input in (
+        ("Write", {"file_path": "tasks/a.md", "content": "x"}),
+        ("Bash", {"command": "pytest"}),
+    ):
+        result = _handle(approver, tool_name, tool_input, allow_write=False)
+        assert isinstance(result, PermissionResultDeny)
+    assert approver.calls == []
+
+
+def test_every_command_needs_approval() -> None:
+    approver = Approver(True)
+    result = _handle(approver, "Bash", {"command": "pytest -q"})
+    assert isinstance(result, PermissionResultAllow)
+    assert approver.calls[0].category == "testy"
+
+
+def test_hook_asks_for_writes_and_commands() -> None:
+    assert _verdict(_hook("Write", {"file_path": "tasks/a.md", "content": "x"})) == "ask"
+    assert _verdict(_hook("Edit", {"file_path": "jarvis/cli.py"})) == "ask"
+    assert _verdict(_hook("Bash", {"command": "pytest"})) == "ask"
+
+
+def test_rejection_is_announced_to_the_user(capsys: pytest.CaptureFixture[str]) -> None:
+    _handle(Approver(False), "Write", {"file_path": "README.md", "content": "x"})
+    assert "Odrzucono — Friday nie wykona tej akcji." in capsys.readouterr().out
+
+
+def test_ask_in_terminal_explains_the_change(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    decision = Decision(
+        Status.NEEDS_APPROVAL, "Edytuj plik", "jarvis/cli.py",
+        "plik poza tasks/ i notes/ (kod, konfiguracja lub dokumentacja)", "Edit",
+        {"file_path": "jarvis/cli.py", "old_string": "stare", "new_string": "nowe"},
+    )
+    monkeypatch.setattr("builtins.input", lambda _prompt="": "t")
+    assert agent.ask_in_terminal(decision) is True
+    output = capsys.readouterr().out
+    assert "Co: Edytuj plik\nPlik: jarvis/cli.py\nDlaczego: plik poza tasks/ i notes/" in output
+    assert "Status: wymaga zatwierdzenia" in output
+    assert "stare" in output and "nowe" in output
+
+
+def test_ask_in_terminal_defaults_to_no(monkeypatch: pytest.MonkeyPatch) -> None:
+    decision = Decision(Status.NEEDS_APPROVAL, "Uruchom polecenie (testy)", "pytest", "x", "Bash")
+    monkeypatch.setattr("builtins.input", lambda _prompt="": "")
+    assert agent.ask_in_terminal(decision) is False
+
+
+def test_session_write_outside_tasks_asks_before_writing(
+    monkeypatch: pytest.MonkeyPatch, task: Path
+) -> None:
+    results: list[Any] = []
+
+    async def fake_query(*, prompt: str, options: Any) -> AsyncIterator[Any]:
+        # Simulate Friday trying to change source code during the session.
+        results.append(await options.can_use_tool(
+            "Write", {"file_path": "jarvis/new.py", "content": "x"}, ToolPermissionContext()
+        ))
         yield _result("done")
 
     monkeypatch.setattr(agent, "query", fake_query)
     approver = Approver(False)
     assert run_friday(str(task), allow_write=True, approve=approver) == "done"
     assert len(approver.calls) == 1
-    assert isinstance(decisions[0], PermissionResultDeny)
+    assert isinstance(results[0], PermissionResultDeny)
 
 
 def _structured_result(data: Any) -> ResultMessage:
@@ -256,7 +383,8 @@ def test_draft_task_is_read_only_with_structured_output(
     draft_task("Podsumuj CLAUDE.md")
     options = calls[0]["options"]
     assert options.tools == ["Read", "Glob", "Grep"]
-    assert options.can_use_tool is None
+    assert options.allowed_tools == []
+    assert "PreToolUse" in options.hooks
     assert options.output_format == {
         "type": "json_schema",
         "schema": agent.TASK_DRAFT_SCHEMA,

@@ -20,15 +20,35 @@ i przekazuje Fridayowi tylko konkretne zadanie, bez powtarzania tych zasad.
 
 ## Friday — uprawnienia
 
+Polityka jest egzekwowana w kodzie (`jarvis/permissions.py`, `jarvis/agent.py`).
+
 - Domyślnie Friday działa w trybie read-only: `Read`, `Glob`, `Grep`.
-- Zapis plików jest dozwolony tylko po wyraźnym zatwierdzeniu użytkownika.
-- W trybie z zapisem Friday może tworzyć i edytować pliki wyłącznie w zakresie
-  wskazanym w konkretnym zadaniu.
-- Nie modyfikuj plików `.env`, plików z sekretami ani plików konfiguracyjnych
-  zawierających dane wrażliwe.
-- Nie wykonuj `git push` bez wyraźnego zatwierdzenia użytkownika.
-- Nie wykonuj destrukcyjnych poleceń, takich jak trwałe usuwanie plików,
-  bez wyraźnego zatwierdzenia użytkownika.
+- Tryb zapisu włącza tylko wyraźne „t” użytkownika na pytanie
+  „Pozwolić Fridayowi na zapis plików?”; zgoda obowiązuje do końca tego przebiegu.
+  Tryb zapisu dodaje `Write`, `Edit` i `Bash`.
+
+Automatycznie (bez pytania):
+- czytanie całego repozytorium,
+- w trybie zapisu: tworzenie i edycja plików w `tasks/` i `notes/`.
+
+Po zatwierdzeniu użytkownika (tylko w trybie zapisu, każde osobno):
+- tworzenie lub edycja plików poza `tasks/` i `notes/` (kod, konfiguracja, dokumentacja),
+- każde polecenie systemowe, w tym usuwanie plików, instalacja zależności,
+  testy i commit; komunikat podaje kategorię polecenia.
+
+Zawsze zablokowane (także po zatwierdzeniu):
+- odczyt i zapis poza repozytorium,
+- `.env` i `.env.*`, `*.pem`, `*.key`, `id_rsa*`, `.claude/settings.local.json`,
+  wnętrze `.git/` i `.ssh/`,
+- pliki i foldery, których nazwa zawiera: `secret`, `token`, `password`,
+  `passwd`, `credential`, `apikey`, `api_key`,
+- `git push` — push wykonuje wyłącznie użytkownik lub Jarvis.
+
+Komunikat przy każdym zapisie, poleceniu i blokadzie podaje: co Friday chce
+zrobić, plik albo polecenie, dlaczego (powód statusu), opis od Fridaya,
+jeśli jest dostępny, oraz status: „automatycznie”, „wymaga zatwierdzenia”
+albo „zablokowane”. Przy braku zgody Friday nie wykonuje akcji, nie ponawia
+jej i informuje o tym w raporcie.
 
 ## Commity i Git
 

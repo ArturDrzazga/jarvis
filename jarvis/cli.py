@@ -3,9 +3,9 @@
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
-from typing import Any
 
 from jarvis import agent, notes, obsidian, research, retention, tasks
+from jarvis.permissions import Decision, Status
 from jarvis.research import ResearchResult
 from jarvis.session_memory import SessionMemory
 
@@ -144,20 +144,34 @@ def _ask_allow_write() -> bool:
     return _ask_yes("Pozwolić Fridayowi na zapis plików? (t/n): ")
 
 
-def _approve_and_log(tool_name: str, tool_input: dict[str, Any]) -> bool:
-    """Ask the user to approve one of Friday's writes and record the decision.
+def _approve_and_log(decision: Decision) -> bool:
+    """Ask the user to approve one of Friday's actions and record the decision.
 
     Args:
-        tool_name: Write or Edit.
-        tool_input: Arguments of the tool call.
+        decision: Policy decision for a change or command that needs approval.
 
     Returns:
-        True if the user approved the change.
+        True if the user approved the action.
     """
-    approved = agent.ask_in_terminal(tool_name, tool_input)
+    approved = agent.ask_in_terminal(decision)
     verdict = "zatwierdzono" if approved else "odrzucono"
-    _log("decyzja", f"Zapis Fridaya ({tool_name}) do {tool_input.get('file_path')}: {verdict}")
+    _log("decyzja", f"Friday: {decision.action} — {decision.target}: {verdict}")
     return approved
+
+
+def _notify_and_log(decision: Decision) -> None:
+    """Show an automatic write or a blocked action and record it in the daily note.
+
+    Automatic reads are neither shown nor recorded.
+
+    Args:
+        decision: Policy decision for one of Friday's tool calls.
+    """
+    agent.print_notice(decision)
+    if decision.status is Status.BLOCKED:
+        _log("Friday", f"Zablokowano: {decision.action} — {decision.target} ({decision.reason})")
+    elif decision.tool_name not in ("Read", "Glob", "Grep"):
+        _log("Friday", f"Automatycznie: {decision.action} — {decision.target}")
 
 
 def _save_to_obsidian(
@@ -204,9 +218,11 @@ def _save_report(task_title: str, report: str) -> str | None:
 def _run_friday_and_report(title: str) -> None:
     """Run Friday on a saved task, print the report and save it to Obsidian.
 
-    Friday is read-only unless the user explicitly allows writes for this run;
-    even then each change is limited to tasks/ and notes/ and needs approval
-    (see jarvis.agent). Errors are reported, never raised.
+    Friday is read-only unless the user explicitly allows writes for this run.
+    In write mode the permission policy applies (see jarvis.permissions):
+    tasks/ and notes/ automatically, other files and every command after
+    approval, secrets, outside the repository and push never. Errors are
+    reported, never raised.
 
     Args:
         title: Title of a task stored in the tasks folder.
@@ -214,11 +230,16 @@ def _run_friday_and_report(title: str) -> None:
     allow_write = _ask_allow_write()
     _log("decyzja", f"Zapis plików przez Fridaya przy zadaniu „{title}”: {_answer_word(allow_write)}")
     if allow_write:
-        print("Write mode on: tasks/ and notes/ only, each change needs your approval.")
+        print(
+            "Write mode on: tasks/ and notes/ automatically; other files and every "
+            "command need your approval; secrets and push are always blocked."
+        )
     task_path = str(Path(TASKS_FOLDER) / f"{title}{notes.NOTE_EXTENSION}")
     print(f"Friday is working on: {title} ...")
     try:
-        report = agent.run_friday(task_path, allow_write=allow_write, approve=_approve_and_log)
+        report = agent.run_friday(
+            task_path, allow_write=allow_write, approve=_approve_and_log, notify=_notify_and_log
+        )
     # Any failure inside the SDK session must not crash the menu loop.
     except Exception as error:  # noqa: BLE001
         print(f"Error: Friday failed ({error})")

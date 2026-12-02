@@ -39,7 +39,7 @@ Budowa Jarvisa (osobisty asystent AI, główny koordynator) oraz Fridaya (agent 
   - istniejące pliki nigdy nie są nadpisywane
   - ścieżka vaultu tylko ze zmiennej środowiskowej OBSIDIAN_VAULT_PATH (nie trafia do repo)
   - brak zmiennej lub błąd zapisu: raport nadal widoczny w terminalu, nic nie trafia do notes/
-- Tryb zapisu Fridaya (agent.py)
+- Tryb zapisu Fridaya (agent.py) — pierwsza wersja, zastąpiona polityką uprawnień (niżej)
   - domyślnie tylko odczyt: Read, Glob, Grep
   - z allow_write=True: dodatkowo Write i Edit, wyłącznie w tasks/ i notes/
   - każdy zapis wymaga zatwierdzenia użytkownika w terminalu (domyślna odpowiedź: nie)
@@ -94,13 +94,31 @@ Budowa Jarvisa (osobisty asystent AI, główny koordynator) oraz Fridaya (agent 
   - decyzja i "Usunięto N plików starszych niż N dni." zapisywane w notatce dnia
   - bez OBSIDIAN_VAULT_PATH: czyszczone tylko notes/, vault pominięty z komunikatem
 - Dodano JARVIS_RULES.md: stałe zasady pracy Jarvisa i Fridaya (autoryzacja, uprawnienia, Git, jakość kodu)
+- Polityka uprawnień Fridaya (moduł permissions.py, egzekwowana w agent.py)
+  - tryb tylko do odczytu domyślnie; tryb zapisu po "t" na pytanie o zapis, ważny do końca przebiegu;
+    tryb zapisu dodaje Write, Edit i Bash
+  - strefy automatyczne: odczyt całego repozytorium; w trybie zapisu tworzenie i edycja w tasks/ i notes/
+  - strefy wymagające zatwierdzenia (każda akcja osobno): zapis poza tasks/ i notes/ (kod, konfiguracja,
+    dokumentacja); każde polecenie systemowe z kategorią: usuwanie, instalacja, testy, commit, inne
+  - strefy zabronione (także po zatwierdzeniu): wszystko poza repozytorium; .env i .env.*, *.pem, *.key,
+    id_rsa*, .claude/settings.local.json, .git/, .ssh/; nazwy z secret, token, password, passwd,
+    credential, apikey, api_key; git push (push robi tylko użytkownik lub Jarvis)
+  - komunikat: co, plik lub polecenie, dlaczego, opis od Fridaya (jeśli jest), status
+    ("automatycznie" / "wymaga zatwierdzenia" / "zablokowane"); odmowa = brak akcji i informacja
+  - egzekwowanie: hook PreToolUse sprawdza każde wywołanie (także odczyty), a zapisy i polecenia
+    zawsze przechodzą przez zatwierdzanie (can_use_tool); nic nie jest wstępnie dozwolone
+  - automatyczne zapisy, blokady i decyzje trafiają do notatki dnia
+  - ograniczenia: Grep po całym repo polega na .gitignore (w nim jest .env); w poleceniach Bash
+    blokowane są tylko jawne wskazania zabronionych plików, dlatego każde polecenie wymaga zatwierdzenia
 - Aktualne menu: 1-4 notatki i zadania, 5 Friday na zadaniu, 6 zadanie z opisu,
   7 tryb rozmowy, 8 research, 9 wyjście; komenda /end-day = zamknięcie dnia
-- Testy przechodzą (214)
+- Testy przechodzą (289)
 
 ## Następne kroki
 - Ręczna próba opcji 6, 7, 8, komendy /end-day i czyszczenia na końcu sesji
   (odpowiedź w JSON, WebSearch i agent podsumowujący przy logowaniu przez subskrypcję)
+- Ręczna próba polityki uprawnień z prawdziwym Fridayem: automatyczny zapis w notes/,
+  pytanie przy zapisie w kodzie i przy poleceniu, blokada .env i pusha
 - Rozszerzenie o kolejne agenty (mail, kalendarz)
 - Ewentualnie LangGraph dla złożonych przepływów
 - Zawężenie obsługi błędów agentów w CLI do konkretnych typów wyjątków SDK

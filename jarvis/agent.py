@@ -9,6 +9,7 @@ from typing import Any
 
 from claude_agent_sdk import (
     ClaudeAgentOptions,
+    HookMatcher,
     PermissionResultAllow,
     PermissionResultDeny,
     ResultMessage,
@@ -16,11 +17,13 @@ from claude_agent_sdk import (
     query,
 )
 
+from jarvis import permissions
+from jarvis.permissions import Decision, Status
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FRIDAY_DEFINITION = REPO_ROOT / ".claude" / "agents" / "friday.md"
-READ_ONLY_TOOLS = ["Read", "Glob", "Grep"]
-WRITE_TOOLS = ["Write", "Edit"]
-WRITABLE_DIRS = ("tasks", "notes")
+READ_ONLY_TOOLS = list(permissions.READ_TOOLS)
+WRITE_MODE_TOOLS = READ_ONLY_TOOLS + list(permissions.WRITE_TOOLS) + [permissions.COMMAND_TOOL]
 MAX_TURNS = 20
 API_KEY_VARIABLES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 PREVIEW_CHARS = 2000
@@ -35,10 +38,12 @@ TASK_DRAFT_SCHEMA: dict[str, Any] = {
 }
 
 PermissionResult = PermissionResultAllow | PermissionResultDeny
-ApprovalCallback = Callable[[str, dict[str, Any]], bool]
+ApprovalCallback = Callable[[Decision], bool]
+NotifyCallback = Callable[[Decision], None]
 PermissionHandler = Callable[
     [str, dict[str, Any], ToolPermissionContext], Awaitable[PermissionResult]
 ]
+HookCallback = Callable[[Any, str | None, Any], Awaitable[dict[str, Any]]]
 
 
 @dataclass(frozen=True)
@@ -72,32 +77,6 @@ def ensure_subscription_auth() -> None:
             )
 
 
-def resolve_writable_path(file_path: str) -> Path | None:
-    """Return the resolved path if Friday may write it, otherwise None.
-
-    Only files strictly inside one of WRITABLE_DIRS in the repository qualify.
-    Relative paths are taken from the repository root; ``..`` and symlinks are
-    resolved before the check, so they cannot escape the allowed folders.
-
-    Args:
-        file_path: Path requested by a Write or Edit tool call.
-
-    Returns:
-        The resolved absolute path, or None if writing there is not allowed.
-    """
-    if not file_path:
-        return None
-    path = Path(file_path)
-    if not path.is_absolute():
-        path = REPO_ROOT / path
-    resolved = path.resolve()
-    for name in WRITABLE_DIRS:
-        root = (REPO_ROOT / name).resolve()
-        if resolved != root and resolved.is_relative_to(root):
-            return resolved
-    return None
-
-
 def _print_preview(label: str, text: str) -> None:
     """Print a labelled, length-limited preview of text."""
     print(f"--- {label} ---")
@@ -106,38 +85,76 @@ def _print_preview(label: str, text: str) -> None:
         print(f"... ({len(text) - PREVIEW_CHARS} more characters)")
 
 
-def ask_in_terminal(tool_name: str, tool_input: dict[str, Any]) -> bool:
-    """Show a proposed file change and ask the user to approve it.
+def ask_in_terminal(decision: Decision) -> bool:
+    """Explain a change or command that needs approval and ask the user.
+
+    Shows what Friday wants to do, on which file or with which command, why
+    approval is needed, Friday's own description if available, and a preview
+    of the change.
 
     Args:
-        tool_name: Name of the tool Friday wants to use (Write or Edit).
-        tool_input: Arguments of the tool call.
+        decision: The policy decision for the tool call (status NEEDS_APPROVAL).
 
     Returns:
-        True if the user approved the change, False otherwise (the default).
+        True if the user approved, False otherwise (the default).
     """
     print()
-    print(f"Friday wants to use {tool_name} on: {tool_input.get('file_path')}")
-    if tool_name == "Write":
-        _print_preview("Content", str(tool_input.get("content", "")))
-    else:
+    print(decision.message())
+    tool_input = decision.tool_input
+    if decision.tool_name == "Write":
+        _print_preview("Treść", str(tool_input.get("content", "")))
+    elif decision.tool_name == "Edit":
         if tool_input.get("replace_all"):
-            print("(replace all occurrences)")
-        _print_preview("Replace", str(tool_input.get("old_string", "")))
-        _print_preview("With", str(tool_input.get("new_string", "")))
-    answer = input("Allow this change? [y/N]: ").strip().lower()
-    return answer in ("y", "yes", "t", "tak")
+            print("(zamiana wszystkich wystąpień)")
+        _print_preview("Zamień", str(tool_input.get("old_string", "")))
+        _print_preview("Na", str(tool_input.get("new_string", "")))
+    answer = input("Zatwierdzić? [t/N]: ").strip().lower()
+    return answer in ("t", "tak", "y", "yes")
 
 
-def make_permission_handler(approve: ApprovalCallback) -> PermissionHandler:
-    """Build the can_use_tool callback that guards Friday's tool calls.
+def print_notice(decision: Decision) -> None:
+    """Tell the user about an automatic write or a blocked action.
 
-    Read-only tools are allowed. Write and Edit are allowed only for paths
-    inside WRITABLE_DIRS and only after ``approve`` returns True. Every other
-    tool is denied.
+    Automatic reads are not reported, to keep the output readable.
 
     Args:
-        approve: Function asked to approve each permitted write.
+        decision: The policy decision for the tool call.
+    """
+    if decision.status is Status.AUTOMATIC and decision.tool_name in permissions.READ_TOOLS:
+        return
+    print()
+    print(decision.message())
+
+
+def _decide(
+    tool_name: str, tool_input: dict[str, Any], allow_write: bool, readable: frozenset[Path]
+) -> Decision:
+    """Apply the permission policy, letting Friday read its own task file wherever it is."""
+    if tool_name == "Read":
+        raw_path = str(tool_input.get("file_path", "") or "")
+        if raw_path and Path(raw_path).resolve() in readable:
+            return Decision(Status.AUTOMATIC, "Odczytaj plik", raw_path, "plik zadania", tool_name, tool_input)
+    return permissions.decide(tool_name, tool_input, REPO_ROOT, allow_write)
+
+
+def make_permission_handler(
+    approve: ApprovalCallback,
+    allow_write: bool = True,
+    notify: NotifyCallback = print_notice,
+    readable: frozenset[Path] = frozenset(),
+) -> PermissionHandler:
+    """Build the can_use_tool callback that applies Friday's permission policy.
+
+    Automatic calls are allowed (writes are announced through ``notify``),
+    blocked calls are denied and announced, and calls that need approval are
+    allowed only if ``approve`` returns True. A rejection is announced to the
+    user and explained to Friday, who must not retry it.
+
+    Args:
+        approve: Function asked to approve each call that needs approval.
+        allow_write: Whether the user enabled write mode for this run.
+        notify: Function told about automatic writes, blocks and rejections.
+        readable: Extra files Friday may read even outside the repository.
 
     Returns:
         An async permission handler for ClaudeAgentOptions.can_use_tool.
@@ -147,55 +164,109 @@ def make_permission_handler(approve: ApprovalCallback) -> PermissionHandler:
     async def handle(
         tool_name: str, tool_input: dict[str, Any], context: ToolPermissionContext
     ) -> PermissionResult:
-        if tool_name in READ_ONLY_TOOLS:
+        decision = _decide(tool_name, tool_input, allow_write, readable)
+        if decision.status is Status.AUTOMATIC:
+            notify(decision)
             return PermissionResultAllow()
-        if tool_name not in WRITE_TOOLS:
-            return PermissionResultDeny(message=f"Tool {tool_name} is not available to Friday.")
-        if resolve_writable_path(str(tool_input.get("file_path", ""))) is None:
-            allowed = ", ".join(f"{name}/" for name in WRITABLE_DIRS)
-            return PermissionResultDeny(message=f"Friday may only write inside: {allowed}")
-        # One question at a time, even if Friday requests several writes at once.
+        if decision.status is Status.BLOCKED:
+            notify(decision)
+            return PermissionResultDeny(message=f"Zablokowane przez politykę uprawnień: {decision.reason}")
+        # One question at a time, even if Friday requests several actions at once.
         async with lock:
-            approved = await asyncio.to_thread(approve, tool_name, tool_input)
+            approved = await asyncio.to_thread(approve, decision)
         if not approved:
-            return PermissionResultDeny(message="The user rejected this change.")
+            print("Odrzucono — Friday nie wykona tej akcji.")
+            return PermissionResultDeny(
+                message="The user rejected this action. Do not retry it; mention it in your report."
+            )
         return PermissionResultAllow()
 
     return handle
 
 
-def _build_options(allow_write: bool, approve: ApprovalCallback) -> ClaudeAgentOptions:
-    """Build the SDK options for one Friday session.
+def make_policy_hook(
+    allow_write: bool, notify: NotifyCallback = print_notice, readable: frozenset[Path] = frozenset()
+) -> HookCallback:
+    """Build the PreToolUse hook that enforces the policy on every tool call.
+
+    Hooks run for every call, also for reads that Claude Code would allow
+    without asking, so blocked zones (secrets, outside the repository) are
+    denied here. Writes and commands are sent to the permission handler
+    ("ask"), even if some settings file would allow them, so approval cannot
+    be skipped.
 
     Args:
-        allow_write: Whether Write and Edit are available (each write still needs approval).
-        approve: Function asked to approve each write when allow_write is True.
+        allow_write: Whether the user enabled write mode for this run.
+        notify: Function told about blocked calls.
+        readable: Extra files Friday may read even outside the repository.
+
+    Returns:
+        An async PreToolUse hook callback.
+    """
+
+    async def hook(input_data: Any, tool_use_id: str | None, context: Any) -> dict[str, Any]:
+        tool_name = str(input_data.get("tool_name", ""))
+        tool_input = input_data.get("tool_input") or {}
+        decision = _decide(tool_name, tool_input, allow_write, readable)
+        if decision.status is Status.BLOCKED:
+            notify(decision)
+            verdict, reason = "deny", f"Zablokowane przez politykę uprawnień: {decision.reason}"
+        elif decision.status is Status.AUTOMATIC and tool_name in permissions.READ_TOOLS:
+            return {}
+        else:
+            verdict, reason = "ask", decision.reason
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": verdict,
+                "permissionDecisionReason": reason,
+            }
+        }
+
+    return hook
+
+
+def _build_options(
+    allow_write: bool,
+    approve: ApprovalCallback,
+    notify: NotifyCallback = print_notice,
+    readable: frozenset[Path] = frozenset(),
+) -> ClaudeAgentOptions:
+    """Build the SDK options for one Friday session.
+
+    Read-only mode offers only Read, Glob and Grep. Write mode adds Write, Edit
+    and Bash. In both modes every call passes the policy hook and the
+    permission handler (see jarvis.permissions); nothing is pre-allowed.
+
+    Args:
+        allow_write: Whether the user enabled write mode for this run.
+        approve: Function asked to approve calls that need approval.
+        notify: Function told about automatic writes, blocks and rejections.
+        readable: Extra files Friday may read even outside the repository.
 
     Returns:
         Configured ClaudeAgentOptions.
     """
-    system_prompt = {
-        "type": "preset",
-        "preset": "claude_code",
-        "append": _load_friday_prompt(),
-    }
-    if not allow_write:
-        return ClaudeAgentOptions(
-            cwd=REPO_ROOT,
-            setting_sources=["project"],
-            system_prompt=system_prompt,
-            tools=READ_ONLY_TOOLS,
-            allowed_tools=READ_ONLY_TOOLS,
-            max_turns=MAX_TURNS,
-        )
-    # No allowed_tools here: every call goes through the permission handler.
     return ClaudeAgentOptions(
         cwd=REPO_ROOT,
         setting_sources=["project"],
-        system_prompt=system_prompt,
-        tools=READ_ONLY_TOOLS + WRITE_TOOLS,
+        system_prompt={
+            "type": "preset",
+            "preset": "claude_code",
+            "append": _load_friday_prompt(),
+        },
+        tools=WRITE_MODE_TOOLS if allow_write else READ_ONLY_TOOLS,
         permission_mode="default",
-        can_use_tool=make_permission_handler(approve),
+        can_use_tool=make_permission_handler(approve, allow_write, notify, readable),
+        hooks={
+            "PreToolUse": [
+                HookMatcher(
+                    matcher=None,
+                    hooks=[make_policy_hook(allow_write, notify, readable)],
+                    on_failure="block",
+                )
+            ]
+        },
         max_turns=MAX_TURNS,
     )
 
@@ -229,19 +300,24 @@ def run_friday(
     task_path: str,
     allow_write: bool = False,
     approve: ApprovalCallback | None = None,
+    notify: NotifyCallback | None = None,
 ) -> str:
     """Ask Friday to work on a task file and return its report.
 
     By default Friday is read-only: it reads the task and the repository,
     then reports a plan, findings and open questions. With ``allow_write``
-    it may also create or edit files inside WRITABLE_DIRS, and only after
-    each change is approved. Authentication uses the existing Claude Code
+    the permission policy applies (see jarvis.permissions): writes in tasks/
+    and notes/ are automatic, other files in the repository and every shell
+    command need approval, and secrets, anything outside the repository and
+    git push are always blocked. Authentication uses the existing Claude Code
     login (claude.ai subscription).
 
     Args:
         task_path: Path to a Markdown task file.
-        allow_write: Enable Write and Edit, guarded by path checks and approval.
-        approve: Approval function for writes; defaults to a terminal prompt.
+        allow_write: Enable write mode (Write, Edit and Bash under the policy).
+        approve: Approval function; defaults to a terminal prompt.
+        notify: Told about automatic writes, blocks and rejections;
+            defaults to printing them.
 
     Returns:
         Friday's final report as text.
@@ -259,13 +335,18 @@ def run_friday(
         "Report what you found, your proposed plan, and any questions."
     )
     if allow_write:
-        allowed = ", ".join(f"{name}/" for name in WRITABLE_DIRS)
         prompt += (
-            f" You may create or edit files only inside {allowed} of the repository."
-            " Each change needs the user's approval; if a change is rejected,"
-            " do not retry it and mention it in your report."
+            " Write mode is on: you may create or edit files in tasks/ and notes/"
+            " without asking. Changing any other file in the repository and every"
+            " shell command need the user's approval; never git push. Never read or"
+            " write secrets (.env, keys, tokens, passwords, .git/, .ssh/) or anything"
+            " outside the repository. Before each change or command, say in one"
+            " sentence why you need it. If an action is rejected or blocked, do not"
+            " retry it and mention it in your report."
         )
-    options = _build_options(allow_write, approve or ask_in_terminal)
+    options = _build_options(
+        allow_write, approve or ask_in_terminal, notify or print_notice, frozenset({path})
+    )
     return asyncio.run(_run(prompt, options))
 
 
