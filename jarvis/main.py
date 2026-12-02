@@ -3,6 +3,7 @@
 import sys
 
 from jarvis import cli
+from jarvis.session_memory import SessionMemory
 
 
 def _configure_utf8() -> None:
@@ -18,9 +19,23 @@ def _configure_utf8() -> None:
 
 
 def main() -> None:
-    """Configure the terminal and start the interactive menu."""
+    """Configure the terminal, run the menu and close the session note.
+
+    The session note is created only when something happens; at the end
+    (also after Ctrl+C) its summary section is updated.
+    """
     _configure_utf8()
-    cli.run()
+    session = SessionMemory()
+    try:
+        cli.run(session)
+    except KeyboardInterrupt:
+        print("\nInterrupted.")
+    finally:
+        if session.entries:
+            print("Updating session summary ...")
+            path = session.write_summary()
+            if path is not None:
+                print(f"Session note: {path}")
 
 
 if __name__ == "__main__":

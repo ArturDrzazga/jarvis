@@ -1,6 +1,7 @@
 """Tests for the jarvis.cli module."""
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -8,6 +9,8 @@ from jarvis import obsidian
 from jarvis.agent import TaskDraft
 from jarvis.cli import get_choice, run, show_menu
 from jarvis.notes import load_note, save_note
+from jarvis.research import ResearchResult, Source
+from jarvis.session_memory import SessionMemory
 from jarvis.tasks import create_task, list_tasks, load_task
 
 
@@ -33,7 +36,7 @@ def _mock_run_friday(
     """Replace agent.run_friday with a fake and return the recorded (path, allow_write) calls."""
     calls: list[tuple[str, bool]] = []
 
-    def fake_run_friday(task_path: str, allow_write: bool = False) -> str:
+    def fake_run_friday(task_path: str, allow_write: bool = False, approve: Any = None) -> str:
         calls.append((task_path, allow_write))
         return report
 
@@ -178,7 +181,7 @@ def test_run_friday_option_handles_agent_error(
 ) -> None:
     create_task("alpha", "a")
 
-    def failing_run_friday(task_path: str, allow_write: bool = False) -> str:
+    def failing_run_friday(task_path: str, allow_write: bool = False, approve: Any = None) -> str:
         raise RuntimeError("session failed")
 
     monkeypatch.setattr("jarvis.agent.run_friday", failing_run_friday)
@@ -538,7 +541,7 @@ def test_conversation_friday_error_continues(
 ) -> None:
     _mock_draft_task(monkeypatch)
 
-    def failing_run_friday(task_path: str, allow_write: bool = False) -> str:
+    def failing_run_friday(task_path: str, allow_write: bool = False, approve: Any = None) -> str:
         raise RuntimeError("session failed")
 
     monkeypatch.setattr("jarvis.agent.run_friday", failing_run_friday)
@@ -576,3 +579,156 @@ def test_conversation_vault_not_set_keeps_report_in_terminal(
     assert "Plan from Friday" in output
     assert "Error: OBSIDIAN_VAULT_PATH is not set; report not saved" in output
     assert "Back to menu." in output
+
+
+# --- research in conversation and session memory -----------------------------
+
+FULL_REPORT = "## Kontekst\n\nTło tematu.\n\n## Szczegóły\n\nDużo szczegółów."
+RESEARCH = ResearchResult(
+    query="AI news",
+    answer="Krótka odpowiedź.",
+    key_facts=("Fakt 1", "Fakt 2", "Fakt 3"),
+    sources=(Source("Example", "https://example.com"),),
+    confidence="średni",
+    full_report=FULL_REPORT,
+)
+
+
+def _mock_research(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Replace research.run_research with a fake returning RESEARCH; record queries."""
+    calls: list[str] = []
+
+    def fake_run_research(query: str) -> ResearchResult:
+        calls.append(query)
+        return RESEARCH
+
+    monkeypatch.setattr("jarvis.research.run_research", fake_run_research)
+    return calls
+
+
+def _session(summary: dict[str, list[str]] | None = None) -> SessionMemory:
+    """Create a session in ./notes with a fake summarizer (no agent call)."""
+    data = summary or {"agreed": ["A"], "done": ["B"], "open_questions": [], "next_steps": ["C"]}
+    return SessionMemory(summarizer=lambda _log: data)
+
+
+def _session_text() -> str:
+    """Return the content of the only session file in ./notes."""
+    files = list(Path("notes").glob("session-*.md"))
+    assert len(files) == 1
+    return files[0].read_text(encoding="utf-8")
+
+
+def test_conversation_research_prefix_runs_research_not_task(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    queries = _mock_research(monkeypatch)
+    drafted = _mock_draft_task(monkeypatch)
+    _feed_input(monkeypatch, "7", "szukaj: AI news", "Research: Python 3.14", "exit", "9")
+    run()
+    output = capsys.readouterr().out
+    assert queries == ["AI news", "Python 3.14"]
+    assert drafted == []
+    assert "Krótka odpowiedź." in output
+    assert "Dużo szczegółów." not in output
+    assert "Powiedz »rozwiń«, aby zobaczyć szczegóły." in output
+
+
+def test_conversation_expand_shows_one_section_of_last_research(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _mock_research(monkeypatch)
+    _feed_input(monkeypatch, "7", "szukaj: AI news", "rozwiń", "2", "exit", "9")
+    run()
+    output = capsys.readouterr().out
+    assert "1. Kontekst" in output
+    assert "2. Szczegóły" in output
+    assert "Dużo szczegółów." in output
+    assert "Tło tematu." not in output
+
+
+def test_conversation_expand_without_research(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    drafted = _mock_draft_task(monkeypatch)
+    _feed_input(monkeypatch, "7", "rozwiń", "exit", "9")
+    run()
+    assert drafted == []
+    assert "Nothing to expand yet" in capsys.readouterr().out
+
+
+def test_conversation_empty_research_query(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    queries = _mock_research(monkeypatch)
+    _feed_input(monkeypatch, "7", "szukaj:   ", "exit", "9")
+    run()
+    assert queries == []
+    assert "Error: research query is empty" in capsys.readouterr().out
+
+
+def test_session_records_conversation_and_writes_summary_on_exit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _mock_research(monkeypatch)
+    _mock_draft_task(monkeypatch)
+    _mock_run_friday(monkeypatch, report="Plan from Friday")
+    _feed_input(
+        monkeypatch, "7", "szukaj: AI news", DESCRIPTION, "t", "n", "koniec", "9"
+    )
+    run(_session())
+    text = _session_text()
+    assert "[rozmowa] Użytkownik: szukaj: AI news" in text
+    assert "[research] „AI news”" in text
+    assert "**Odpowiedź:** Krótka odpowiedź." in text
+    assert "Dużo szczegółów." not in text
+    assert "[decyzja] Zapisać zadanie „Zasady projektu”: tak" in text
+    assert "[zadanie] Utworzono zadanie „Zasady projektu”" in text
+    assert "[decyzja] Zapis plików przez Fridaya przy zadaniu „Zasady projektu”: nie" in text
+    assert "[Friday] Wykonano zadanie „Zasady projektu”; raport: tylko w terminalu" in text
+    assert "[rozmowa] Koniec trybu rozmowy" in text
+    assert text.count("## Podsumowanie sesji") == 1
+    assert "### Co ustaliliśmy\n\n- A" in text
+
+
+def test_session_records_rejected_draft(monkeypatch: pytest.MonkeyPatch) -> None:
+    _mock_draft_task(monkeypatch)
+    _feed_input(monkeypatch, "6", DESCRIPTION, "n", "9")
+    run(_session())
+    assert "[decyzja] Zapisać zadanie „Zasady projektu”: nie" in _session_text()
+
+
+def test_session_records_manual_task(monkeypatch: pytest.MonkeyPatch) -> None:
+    _feed_input(monkeypatch, "3", "setup", "Install", "9")
+    run(_session())
+    assert "[zadanie] Utworzono zadanie „setup” ręcznie" in _session_text()
+
+
+def test_session_records_friday_write_approvals(monkeypatch: pytest.MonkeyPatch) -> None:
+    create_task("alpha", "a")
+    monkeypatch.setattr("jarvis.agent.ask_in_terminal", lambda tool, data: False)
+
+    def fake_run_friday(task_path: str, allow_write: bool = False, approve: Any = None) -> str:
+        # Simulate Friday asking to write one file during the session.
+        approve("Write", {"file_path": "notes/plan.md", "content": "x"})
+        return "report"
+
+    monkeypatch.setattr("jarvis.agent.run_friday", fake_run_friday)
+    _feed_input(monkeypatch, "5", "1", "t", "9")
+    run(_session())
+    text = _session_text()
+    assert "[decyzja] Zapis plików przez Fridaya przy zadaniu „alpha”: tak" in text
+    assert "[decyzja] Zapis Fridaya (Write) do notes/plan.md: odrzucono" in text
+
+
+def test_session_without_events_leaves_no_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    _feed_input(monkeypatch, "4", "7", "exit", "9")
+    run(_session())
+    assert not Path("notes").exists()
+
+
+def test_run_without_session_writes_no_session_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    _mock_research(monkeypatch)
+    _feed_input(monkeypatch, "7", "szukaj: AI news", "exit", "9")
+    run()
+    assert not Path("notes").exists()

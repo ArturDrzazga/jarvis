@@ -2,8 +2,11 @@
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from jarvis import agent, notes, obsidian, research, tasks
+from jarvis.research import ResearchResult
+from jarvis.session_memory import SessionMemory
 
 MENU_OPTIONS: dict[str, str] = {
     "1": "Dodaj notatkę",
@@ -21,8 +24,26 @@ EXIT_CHOICE = "9"
 TASKS_FOLDER = "tasks"
 YES_ANSWERS = ("t", "tak", "y", "yes")
 CONVERSATION_EXIT_WORDS = ("exit", "koniec")
+RESEARCH_PREFIXES = ("szukaj:", "research:")
+EXPAND_WORDS = ("rozwiń", "rozwin")
+EXPAND_HINT = "Powiedz »rozwiń«, aby zobaczyć szczegóły."
 INVALID_TITLE_CHARS = '<>:"/\\|?*'
 MAX_TITLE_LENGTH = 60
+
+# State of the current run: the session note and the last research result.
+_session: SessionMemory | None = None
+_last_research: ResearchResult | None = None
+
+
+def _log(kind: str, text: str, details: str | None = None) -> None:
+    """Add an entry to the session note, if a session is active."""
+    if _session is not None:
+        _session.log(kind, text, details)
+
+
+def _answer_word(value: bool) -> str:
+    """Return the Polish word for a yes/no decision."""
+    return "tak" if value else "nie"
 
 
 def show_menu() -> None:
@@ -69,6 +90,7 @@ def add_task() -> None:
     description = input("Task description: ")
     path = tasks.create_task(title, description)
     print(f"Task created: {path}")
+    _log("zadanie", f"Utworzono zadanie „{title}” ręcznie ({path})")
 
 
 def show_tasks() -> None:
@@ -116,7 +138,25 @@ def _ask_allow_write() -> bool:
     return _ask_yes("Pozwolić Fridayowi na zapis plików? (t/n): ")
 
 
-def _save_to_obsidian(save: Callable[[str, str], str], title: str, content: str) -> None:
+def _approve_and_log(tool_name: str, tool_input: dict[str, Any]) -> bool:
+    """Ask the user to approve one of Friday's writes and record the decision.
+
+    Args:
+        tool_name: Write or Edit.
+        tool_input: Arguments of the tool call.
+
+    Returns:
+        True if the user approved the change.
+    """
+    approved = agent.ask_in_terminal(tool_name, tool_input)
+    verdict = "zatwierdzono" if approved else "odrzucono"
+    _log("decyzja", f"Zapis Fridaya ({tool_name}) do {tool_input.get('file_path')}: {verdict}")
+    return approved
+
+
+def _save_to_obsidian(
+    save: Callable[[str, str], str], title: str, content: str
+) -> str | None:
     """Save a report with the given Obsidian function and tell the user the result.
 
     A failed save is reported to the user but never raised, so the menu
@@ -126,26 +166,33 @@ def _save_to_obsidian(save: Callable[[str, str], str], title: str, content: str)
         save: Function from jarvis.obsidian taking (title, content) and returning a path.
         title: Title used in the file name.
         content: Report text.
+
+    Returns:
+        Path to the saved file, or None if it was not saved.
     """
     try:
         path = save(title, content)
     except obsidian.VaultConfigError as error:
         print(f"Error: {error}; report not saved")
-        return
+        return None
     except (OSError, ValueError) as error:
         print(f"Error: could not save report to Obsidian ({error})")
-        return
+        return None
     print(f"Report saved to Obsidian: {path}")
+    return path
 
 
-def _save_report(task_title: str, report: str) -> None:
+def _save_report(task_title: str, report: str) -> str | None:
     """Save Friday's report to <vault>/Jarvis/Friday/ and tell the user the result.
 
     Args:
         task_title: Title of the task Friday worked on.
         report: Friday's report text.
+
+    Returns:
+        Path to the saved file, or None if it was not saved.
     """
-    _save_to_obsidian(obsidian.save_friday_report, task_title, report)
+    return _save_to_obsidian(obsidian.save_friday_report, task_title, report)
 
 
 def _run_friday_and_report(title: str) -> None:
@@ -159,21 +206,24 @@ def _run_friday_and_report(title: str) -> None:
         title: Title of a task stored in the tasks folder.
     """
     allow_write = _ask_allow_write()
+    _log("decyzja", f"Zapis plików przez Fridaya przy zadaniu „{title}”: {_answer_word(allow_write)}")
     if allow_write:
         print("Write mode on: tasks/ and notes/ only, each change needs your approval.")
     task_path = str(Path(TASKS_FOLDER) / f"{title}{notes.NOTE_EXTENSION}")
     print(f"Friday is working on: {title} ...")
     try:
-        report = agent.run_friday(task_path, allow_write=allow_write)
+        report = agent.run_friday(task_path, allow_write=allow_write, approve=_approve_and_log)
     # Any failure inside the SDK session must not crash the menu loop.
     except Exception as error:  # noqa: BLE001
         print(f"Error: Friday failed ({error})")
+        _log("Friday", f"Błąd przy zadaniu „{title}”: {error}")
         return
     print()
     print("=== Friday's report ===")
     print(report)
     print()
-    _save_report(title, report)
+    path = _save_report(title, report)
+    _log("Friday", f"Wykonano zadanie „{title}”; raport: {path or 'tylko w terminalu'}")
 
 
 def run_friday_on_task() -> None:
@@ -249,10 +299,12 @@ def _draft_and_save(description: str) -> str | None:
     # Any failure inside the SDK session must not crash the menu loop.
     except Exception as error:  # noqa: BLE001
         print(f"Error: Friday failed ({error})")
+        _log("zadanie", f"Błąd przy szkicu zadania: {error}")
         return None
     title = _clean_title(draft.title)
     if not title:
         print("Error: Friday returned an unusable task title")
+        _log("zadanie", "Szkic odrzucony: nieużywalny tytuł")
         return None
     title = _unique_title(title, tasks.list_tasks(TASKS_FOLDER))
     print()
@@ -261,15 +313,19 @@ def _draft_and_save(description: str) -> str | None:
     print()
     print(draft.body)
     print()
-    if not _ask_yes("Zapisać zadanie? (t/n): "):
+    approved = _ask_yes("Zapisać zadanie? (t/n): ")
+    _log("decyzja", f"Zapisać zadanie „{title}”: {_answer_word(approved)}")
+    if not approved:
         print("Task not saved.")
         return None
     try:
         path = tasks.create_task(title, draft.body, folder=TASKS_FOLDER)
     except (OSError, ValueError) as error:
         print(f"Error: could not save task ({error})")
+        _log("zadanie", f"Błąd zapisu zadania „{title}”: {error}")
         return None
     print(f"Task created: {path}")
+    _log("zadanie", f"Utworzono zadanie „{title}” ({path})")
     return title
 
 
@@ -286,54 +342,157 @@ def create_task_from_description() -> None:
     _draft_and_save(description)
 
 
-def conversation_mode() -> None:
-    """Chat loop: each sentence becomes a task that Friday drafts and then runs.
+def _research(query: str) -> ResearchResult | None:
+    """Run web research, show the digest, save the full report and log the digest.
 
-    Approving a draft ("t") both saves the task and starts Friday on it, after
-    the usual question about write access. Errors are reported and the
-    conversation continues. Typing "exit" or "koniec" returns to the menu.
+    The full report goes to <vault>/Jarvis/Research/; without a vault it stays
+    available for "rozwiń" during this run. Errors are reported, never raised.
+
+    Args:
+        query: Research question; must not be empty.
+
+    Returns:
+        The research result, or None if the research failed.
     """
-    print("Tryb rozmowy. Wpisz 'exit' lub 'koniec', aby wrócić do menu.")
-    while True:
-        description = input("Jarvis> ").strip()
-        if description.lower() in CONVERSATION_EXIT_WORDS:
-            print("Back to menu.")
-            return
-        if not description:
-            print("Error: task description is empty")
-            continue
-        title = _draft_and_save(description)
-        if title is not None:
-            _run_friday_and_report(title)
+    global _last_research
+    print("Research in progress ...")
+    try:
+        result = research.run_research(query)
+    # Any failure inside the SDK session must not crash the menu loop.
+    except Exception as error:  # noqa: BLE001
+        print(f"Error: research failed ({error})")
+        _log("research", f"„{query}”: błąd ({error})")
+        return None
+    _last_research = result
+    print()
+    print("=== Research digest ===")
+    print(result.digest())
+    print()
+    title = _clean_title(query)
+    path: str | None = None
+    if title:
+        path = _save_to_obsidian(obsidian.save_research_report, title, result.obsidian_note())
+    else:
+        print("Error: the query cannot be used as a file name; report not saved")
+    _log(
+        "research",
+        f"„{query}” — pełny raport: {path or 'niezapisany (tylko w tej sesji)'}",
+        details=result.digest(),
+    )
+    return result
+
+
+def _expand(result: ResearchResult) -> None:
+    """Show one section of a full research report, chosen by number.
+
+    Args:
+        result: Research result whose full report should be expanded.
+    """
+    sections = result.sections()
+    for number, (title, _) in enumerate(sections, start=1):
+        print(f"{number}. {title}")
+    answer = input("Section number: ").strip()
+    if not answer.isdigit() or not 1 <= int(answer) <= len(sections):
+        print("Invalid section number")
+        return
+    title, body = sections[int(answer) - 1]
+    print()
+    print(f"## {title}")
+    print()
+    print(body)
+    _log("research", f"Rozwinięto sekcję „{title}” raportu „{result.query}”")
+
+
+def _is_expand(text: str) -> bool:
+    """Return True if the text asks to expand the last research."""
+    return text.strip().lower() in EXPAND_WORDS
 
 
 def web_research() -> None:
-    """Ask for a query, run the web research agent and save the result to Obsidian.
+    """Ask for a query, show the research digest and offer to expand the full report.
 
-    The research agent has only web tools (see jarvis.research). The summary is
-    always shown in the terminal; saving goes to <vault>/Jarvis/Research/ and a
-    failed save is reported without losing the summary.
+    The research agent has only web tools (see jarvis.research). The full
+    report is saved to <vault>/Jarvis/Research/; the user sees the digest and
+    can say "rozwiń" (repeatedly) to read one section at a time.
     """
     query = input("Zapytanie do researchu: ").strip()
     if not query:
         print("Error: research query is empty")
         return
-    print("Research in progress ...")
-    try:
-        summary = research.run_research(query)
-    # Any failure inside the SDK session must not crash the menu loop.
-    except Exception as error:  # noqa: BLE001
-        print(f"Error: research failed ({error})")
+    result = _research(query)
+    if result is None:
         return
-    print()
-    print("=== Research ===")
-    print(summary)
-    print()
-    title = _clean_title(query)
-    if not title:
-        print("Error: the query cannot be used as a file name; report not saved")
+    while True:
+        answer = input(f"{EXPAND_HINT} (Enter = powrót do menu): ")
+        if not _is_expand(answer):
+            return
+        _expand(result)
+
+
+def _research_query(text: str) -> str | None:
+    """Return the research query if the text starts with a research prefix."""
+    lowered = text.lower()
+    for prefix in RESEARCH_PREFIXES:
+        if lowered.startswith(prefix):
+            return text[len(prefix):].strip()
+    return None
+
+
+def _write_session_summary() -> None:
+    """Update the summary section of the session note, if there is one."""
+    if _session is None or not _session.entries:
         return
-    _save_to_obsidian(obsidian.save_research_report, title, f"# {query}\n\n{summary}")
+    print("Updating session summary ...")
+    path = _session.write_summary()
+    if path is not None:
+        print(f"Session note: {path}")
+
+
+def conversation_mode() -> None:
+    """Chat loop for tasks and research.
+
+    - "szukaj: ..." or "research: ..." runs web research and shows a digest;
+      "rozwiń" then shows one section of the last research report.
+    - Any other sentence becomes a task: Friday drafts it, and approving the
+      draft ("t") both saves the task and starts Friday on it, after the usual
+      question about write access.
+    - "exit" or "koniec" returns to the menu and updates the session summary.
+
+    Every interaction is recorded in the session note. Errors are reported and
+    the conversation continues.
+    """
+    print("Tryb rozmowy. 'szukaj: ...' = research, 'rozwiń' = szczegóły ostatniego researchu,")
+    print("inne zdanie = zadanie dla Fridaya, 'exit' lub 'koniec' = powrót do menu.")
+    while True:
+        text = input("Jarvis> ").strip()
+        if text.lower() in CONVERSATION_EXIT_WORDS:
+            print("Back to menu.")
+            if _session is not None and _session.entries:
+                _log("rozmowa", "Koniec trybu rozmowy")
+            _write_session_summary()
+            return
+        if not text:
+            print("Error: task description is empty")
+            continue
+        if _is_expand(text):
+            if _last_research is None:
+                print("Nothing to expand yet — start with 'szukaj: ...'.")
+            else:
+                _expand(_last_research)
+            continue
+        query = _research_query(text)
+        if query is not None:
+            if not query:
+                print("Error: research query is empty")
+                continue
+            _log("rozmowa", f"Użytkownik: {text}")
+            if _research(query) is not None:
+                print(EXPAND_HINT)
+            continue
+        _log("rozmowa", f"Użytkownik: {text}")
+        title = _draft_and_save(text)
+        if title is not None:
+            _run_friday_and_report(title)
 
 
 ACTIONS: dict[str, Callable[[], None]] = {
@@ -348,20 +507,31 @@ ACTIONS: dict[str, Callable[[], None]] = {
 }
 
 
-def run() -> None:
-    """Run the main menu loop until the user chooses to exit."""
-    while True:
-        show_menu()
-        choice = get_choice()
-        if choice == EXIT_CHOICE:
-            break
-        action = ACTIONS.get(choice)
-        if action is None:
-            print("Invalid choice")
-            continue
-        try:
-            action()
-        except FileNotFoundError as error:
-            print(f"Error: file not found ({error.filename or error})")
-        except ValueError as error:
-            print(f"Error: {error}")
+def run(session: SessionMemory | None = None) -> None:
+    """Run the main menu loop until the user chooses to exit.
+
+    Args:
+        session: Session note to record events in; None records nothing.
+    """
+    global _session, _last_research
+    _session = session
+    _last_research = None
+    try:
+        while True:
+            show_menu()
+            choice = get_choice()
+            if choice == EXIT_CHOICE:
+                break
+            action = ACTIONS.get(choice)
+            if action is None:
+                print("Invalid choice")
+                continue
+            try:
+                action()
+            except FileNotFoundError as error:
+                print(f"Error: file not found ({error.filename or error})")
+            except ValueError as error:
+                print(f"Error: {error}")
+    finally:
+        _session = None
+        _last_research = None
