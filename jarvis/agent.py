@@ -58,7 +58,7 @@ def _load_friday_prompt() -> str:
     return text.strip()
 
 
-def _ensure_subscription_auth() -> None:
+def ensure_subscription_auth() -> None:
     """Refuse to run when an API credential would override the claude.ai login.
 
     Raises:
@@ -200,8 +200,8 @@ def _build_options(allow_write: bool, approve: ApprovalCallback) -> ClaudeAgentO
     )
 
 
-async def _final_result(prompt: str, options: ClaudeAgentOptions) -> ResultMessage:
-    """Run one Friday session and return its final result message.
+async def final_result(prompt: str, options: ClaudeAgentOptions) -> ResultMessage:
+    """Run one agent session (Friday or another Jarvis agent) and return its result.
 
     Raises:
         RuntimeError: If the session ends with an error or without a result.
@@ -210,16 +210,16 @@ async def _final_result(prompt: str, options: ClaudeAgentOptions) -> ResultMessa
     async for message in query(prompt=prompt, options=options):
         if isinstance(message, ResultMessage):
             if message.is_error:
-                raise RuntimeError(f"Friday finished with an error: {message.subtype}")
+                raise RuntimeError(f"Agent session finished with an error: {message.subtype}")
             result = message
     if result is None:
-        raise RuntimeError("Friday finished without a result.")
+        raise RuntimeError("Agent session finished without a result.")
     return result
 
 
 async def _run(prompt: str, options: ClaudeAgentOptions) -> str:
     """Run one Friday session and return its final report."""
-    result = await _final_result(prompt, options)
+    result = await final_result(prompt, options)
     if result.result is None:
         raise RuntimeError("Friday finished without a report.")
     return result.result
@@ -253,7 +253,7 @@ def run_friday(
     path = Path(task_path).resolve()
     if not path.is_file():
         raise FileNotFoundError(f"Task file not found: {path}")
-    _ensure_subscription_auth()
+    ensure_subscription_auth()
     prompt = (
         f"Read the task file at {path} and work on it. "
         "Report what you found, your proposed plan, and any questions."
@@ -291,7 +291,7 @@ def draft_task(description: str) -> TaskDraft:
     description = description.strip()
     if not description:
         raise ValueError("Task description is empty")
-    _ensure_subscription_auth()
+    ensure_subscription_auth()
     prompt = (
         "Turn the following one-line request into a task for Friday. "
         "Do not perform the task and do not change any files; you may read "
@@ -304,7 +304,7 @@ def draft_task(description: str) -> TaskDraft:
         _build_options(allow_write=False, approve=ask_in_terminal),
         output_format={"type": "json_schema", "schema": TASK_DRAFT_SCHEMA},
     )
-    result = asyncio.run(_final_result(prompt, options))
+    result = asyncio.run(final_result(prompt, options))
     data = result.structured_output
     if not isinstance(data, dict):
         raise RuntimeError("Friday returned no task draft.")

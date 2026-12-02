@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from pathlib import Path
 
-from jarvis import agent, notes, obsidian, tasks
+from jarvis import agent, notes, obsidian, research, tasks
 
 MENU_OPTIONS: dict[str, str] = {
     "1": "Dodaj notatkę",
@@ -13,10 +13,11 @@ MENU_OPTIONS: dict[str, str] = {
     "5": "Uruchom Fridaya na zadaniu",
     "6": "Utwórz zadanie z opisu",
     "7": "Tryb rozmowy",
-    "8": "Wyjście",
+    "8": "Research w internecie",
+    "9": "Wyjście",
 }
 
-EXIT_CHOICE = "8"
+EXIT_CHOICE = "9"
 TASKS_FOLDER = "tasks"
 YES_ANSWERS = ("t", "tak", "y", "yes")
 CONVERSATION_EXIT_WORDS = ("exit", "koniec")
@@ -115,18 +116,19 @@ def _ask_allow_write() -> bool:
     return _ask_yes("Pozwolić Fridayowi na zapis plików? (t/n): ")
 
 
-def _save_report(task_title: str, report: str) -> None:
-    """Save Friday's report to the Obsidian vault and tell the user the result.
+def _save_to_obsidian(save: Callable[[str, str], str], title: str, content: str) -> None:
+    """Save a report with the given Obsidian function and tell the user the result.
 
     A failed save is reported to the user but never raised, so the menu
     keeps running and the report already shown stays visible.
 
     Args:
-        task_title: Title of the task Friday worked on.
-        report: Friday's report text.
+        save: Function from jarvis.obsidian taking (title, content) and returning a path.
+        title: Title used in the file name.
+        content: Report text.
     """
     try:
-        path = obsidian.save_friday_report(task_title, report)
+        path = save(title, content)
     except obsidian.VaultConfigError as error:
         print(f"Error: {error}; report not saved")
         return
@@ -134,6 +136,16 @@ def _save_report(task_title: str, report: str) -> None:
         print(f"Error: could not save report to Obsidian ({error})")
         return
     print(f"Report saved to Obsidian: {path}")
+
+
+def _save_report(task_title: str, report: str) -> None:
+    """Save Friday's report to <vault>/Jarvis/Friday/ and tell the user the result.
+
+    Args:
+        task_title: Title of the task Friday worked on.
+        report: Friday's report text.
+    """
+    _save_to_obsidian(obsidian.save_friday_report, task_title, report)
 
 
 def _run_friday_and_report(title: str) -> None:
@@ -295,6 +307,35 @@ def conversation_mode() -> None:
             _run_friday_and_report(title)
 
 
+def web_research() -> None:
+    """Ask for a query, run the web research agent and save the result to Obsidian.
+
+    The research agent has only web tools (see jarvis.research). The summary is
+    always shown in the terminal; saving goes to <vault>/Jarvis/Research/ and a
+    failed save is reported without losing the summary.
+    """
+    query = input("Zapytanie do researchu: ").strip()
+    if not query:
+        print("Error: research query is empty")
+        return
+    print("Research in progress ...")
+    try:
+        summary = research.run_research(query)
+    # Any failure inside the SDK session must not crash the menu loop.
+    except Exception as error:  # noqa: BLE001
+        print(f"Error: research failed ({error})")
+        return
+    print()
+    print("=== Research ===")
+    print(summary)
+    print()
+    title = _clean_title(query)
+    if not title:
+        print("Error: the query cannot be used as a file name; report not saved")
+        return
+    _save_to_obsidian(obsidian.save_research_report, title, f"# {query}\n\n{summary}")
+
+
 ACTIONS: dict[str, Callable[[], None]] = {
     "1": add_note,
     "2": show_notes,
@@ -303,6 +344,7 @@ ACTIONS: dict[str, Callable[[], None]] = {
     "5": run_friday_on_task,
     "6": create_task_from_description,
     "7": conversation_mode,
+    "8": web_research,
 }
 
 

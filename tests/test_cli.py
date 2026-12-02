@@ -46,7 +46,8 @@ def test_show_menu_prints_all_options(capsys: pytest.CaptureFixture[str]) -> Non
     output = capsys.readouterr().out
     for label in ["1. Dodaj notatkę", "2. Pokaż notatki", "3. Dodaj zadanie",
                   "4. Pokaż zadania", "5. Uruchom Fridaya na zadaniu",
-                  "6. Utwórz zadanie z opisu", "7. Tryb rozmowy", "8. Wyjście"]:
+                  "6. Utwórz zadanie z opisu", "7. Tryb rozmowy",
+                  "8. Research w internecie", "9. Wyjście"]:
         assert label in output
 
 
@@ -58,7 +59,7 @@ def test_get_choice_returns_stripped_input(monkeypatch: pytest.MonkeyPatch) -> N
 def test_run_invalid_choice_then_exit(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _feed_input(monkeypatch, "9", "8")
+    _feed_input(monkeypatch, "0", "9")
     run()
     assert "Invalid choice" in capsys.readouterr().out
 
@@ -66,7 +67,7 @@ def test_run_invalid_choice_then_exit(
 def test_add_note_saves_note(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _feed_input(monkeypatch, "1", "Idea", "Zażółć gęślą jaźń", "8")
+    _feed_input(monkeypatch, "1", "Idea", "Zażółć gęślą jaźń", "9")
     run()
     assert load_note("Idea") == "Zażółć gęślą jaźń"
     assert "Note saved:" in capsys.readouterr().out
@@ -77,7 +78,7 @@ def test_show_notes_lists_titles(
 ) -> None:
     save_note("b", "2")
     save_note("a", "1")
-    _feed_input(monkeypatch, "2", "8")
+    _feed_input(monkeypatch, "2", "9")
     run()
     output = capsys.readouterr().out
     assert "- a\n- b" in output
@@ -86,7 +87,7 @@ def test_show_notes_lists_titles(
 def test_show_notes_empty(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _feed_input(monkeypatch, "2", "8")
+    _feed_input(monkeypatch, "2", "9")
     run()
     assert "No notes yet." in capsys.readouterr().out
 
@@ -94,7 +95,7 @@ def test_show_notes_empty(
 def test_add_task_creates_task(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _feed_input(monkeypatch, "3", "setup", "Install dependencies", "8")
+    _feed_input(monkeypatch, "3", "setup", "Install dependencies", "9")
     run()
     assert load_task("setup") == "# setup\n\nInstall dependencies"
     assert "Task created:" in capsys.readouterr().out
@@ -104,7 +105,7 @@ def test_show_tasks_lists_titles(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     create_task("deploy", "x")
-    _feed_input(monkeypatch, "4", "8")
+    _feed_input(monkeypatch, "4", "9")
     run()
     assert "- deploy" in capsys.readouterr().out
 
@@ -112,7 +113,7 @@ def test_show_tasks_lists_titles(
 def test_show_tasks_empty(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _feed_input(monkeypatch, "4", "8")
+    _feed_input(monkeypatch, "4", "9")
     run()
     assert "No tasks yet." in capsys.readouterr().out
 
@@ -120,7 +121,7 @@ def test_show_tasks_empty(
 def test_invalid_title_shows_error_and_continues(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _feed_input(monkeypatch, "1", "../evil", "x", "8")
+    _feed_input(monkeypatch, "1", "../evil", "x", "9")
     run()
     assert "Error: Invalid note title" in capsys.readouterr().out
 
@@ -132,7 +133,7 @@ def test_file_not_found_shows_error_and_continues(
         raise FileNotFoundError(2, "No such file", "notes")
 
     monkeypatch.setattr("jarvis.notes.list_notes", _raise)
-    _feed_input(monkeypatch, "2", "8")
+    _feed_input(monkeypatch, "2", "9")
     run()
     assert "Error: file not found (notes)" in capsys.readouterr().out
 
@@ -143,7 +144,7 @@ def test_run_friday_option_calls_agent_with_task_path(
     create_task("alpha", "a")
     create_task("beta", "b")
     calls = _mock_run_friday(monkeypatch, report="Plan from Friday")
-    _feed_input(monkeypatch, "5", "2", "n", "8")
+    _feed_input(monkeypatch, "5", "2", "n", "9")
     run()
     assert calls == [(str(Path("tasks") / "beta.md"), False)]
     assert "Plan from Friday" in capsys.readouterr().out
@@ -153,7 +154,7 @@ def test_run_friday_option_without_tasks(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     calls = _mock_run_friday(monkeypatch)
-    _feed_input(monkeypatch, "5", "8")
+    _feed_input(monkeypatch, "5", "9")
     run()
     assert calls == []
     assert "No tasks yet." in capsys.readouterr().out
@@ -166,7 +167,7 @@ def test_run_friday_option_invalid_number(
     create_task("alpha", "a")
     create_task("beta", "b")
     calls = _mock_run_friday(monkeypatch)
-    _feed_input(monkeypatch, "5", answer, "8")
+    _feed_input(monkeypatch, "5", answer, "9")
     run()
     assert calls == []
     assert "Invalid task number" in capsys.readouterr().out
@@ -181,7 +182,7 @@ def test_run_friday_option_handles_agent_error(
         raise RuntimeError("session failed")
 
     monkeypatch.setattr("jarvis.agent.run_friday", failing_run_friday)
-    _feed_input(monkeypatch, "5", "1", "n", "8")
+    _feed_input(monkeypatch, "5", "1", "n", "9")
     run()
     assert "Error: Friday failed (session failed)" in capsys.readouterr().out
 
@@ -201,7 +202,7 @@ def test_run_friday_option_passes_allow_write(
 ) -> None:
     create_task("alpha", "a")
     calls = _mock_run_friday(monkeypatch)
-    _feed_input(monkeypatch, "5", "1", answer, "8")
+    _feed_input(monkeypatch, "5", "1", answer, "9")
     run()
     assert calls == [(str(Path("tasks") / "alpha.md"), expected)]
 
@@ -211,7 +212,7 @@ def test_run_friday_option_announces_write_mode(
 ) -> None:
     create_task("alpha", "a")
     _mock_run_friday(monkeypatch)
-    _feed_input(monkeypatch, "5", "1", "t", "8")
+    _feed_input(monkeypatch, "5", "1", "t", "9")
     run()
     assert "Write mode on: tasks/ and notes/ only" in capsys.readouterr().out
 
@@ -221,7 +222,7 @@ def test_run_friday_option_read_only_has_no_write_notice(
 ) -> None:
     create_task("alpha", "a")
     _mock_run_friday(monkeypatch)
-    _feed_input(monkeypatch, "5", "1", "n", "8")
+    _feed_input(monkeypatch, "5", "1", "n", "9")
     run()
     assert "Write mode on" not in capsys.readouterr().out
 
@@ -238,7 +239,7 @@ def test_run_friday_option_saves_report_to_obsidian(
         return "vault/Jarvis/Friday/report.md"
 
     monkeypatch.setattr("jarvis.obsidian.save_friday_report", fake_save_friday_report)
-    _feed_input(monkeypatch, "5", "1", "n", "8")
+    _feed_input(monkeypatch, "5", "1", "n", "9")
     run()
     assert saved == [("alpha", "Plan from Friday")]
     assert "Report saved to Obsidian: vault/Jarvis/Friday/report.md" in capsys.readouterr().out
@@ -252,7 +253,7 @@ def test_run_friday_option_writes_to_vault_not_notes(
     monkeypatch.setenv(obsidian.VAULT_ENV_VARIABLE, str(vault))
     create_task("alpha", "a")
     _mock_run_friday(monkeypatch, report="Plan from Friday")
-    _feed_input(monkeypatch, "5", "1", "n", "8")
+    _feed_input(monkeypatch, "5", "1", "n", "9")
     run()
     reports = list((vault / "Jarvis" / "Friday").glob("Raport Fridaya - alpha *.md"))
     assert len(reports) == 1
@@ -265,7 +266,7 @@ def test_run_friday_option_vault_not_set_still_shows_report(
 ) -> None:
     create_task("alpha", "a")
     _mock_run_friday(monkeypatch, report="Plan from Friday")
-    _feed_input(monkeypatch, "5", "1", "n", "8")
+    _feed_input(monkeypatch, "5", "1", "n", "9")
     run()
     output = capsys.readouterr().out
     assert "Plan from Friday" in output
@@ -283,7 +284,7 @@ def test_run_friday_option_shows_report_when_save_fails(
         raise PermissionError("access denied")
 
     monkeypatch.setattr("jarvis.obsidian.save_friday_report", failing_save)
-    _feed_input(monkeypatch, "5", "1", "n", "8")
+    _feed_input(monkeypatch, "5", "1", "n", "9")
     run()
     output = capsys.readouterr().out
     assert "Plan from Friday" in output
@@ -319,7 +320,7 @@ def test_create_task_option_saves_approved_draft(
         return str(Path(folder) / f"{title}.md")
 
     monkeypatch.setattr("jarvis.tasks.create_task", fake_create_task)
-    _feed_input(monkeypatch, "6", DESCRIPTION, "t", "8")
+    _feed_input(monkeypatch, "6", DESCRIPTION, "t", "9")
     run()
     assert drafted == [DESCRIPTION]
     assert created == [("Zasady projektu", DRAFT_BODY, "tasks")]
@@ -328,7 +329,7 @@ def test_create_task_option_saves_approved_draft(
 
 def test_create_task_option_writes_task_file(monkeypatch: pytest.MonkeyPatch) -> None:
     _mock_draft_task(monkeypatch)
-    _feed_input(monkeypatch, "6", DESCRIPTION, "t", "8")
+    _feed_input(monkeypatch, "6", DESCRIPTION, "t", "9")
     run()
     assert load_task("Zasady projektu") == f"# Zasady projektu\n\n{DRAFT_BODY}"
 
@@ -337,7 +338,7 @@ def test_create_task_option_shows_draft_before_asking(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _mock_draft_task(monkeypatch)
-    _feed_input(monkeypatch, "6", DESCRIPTION, "n", "8")
+    _feed_input(monkeypatch, "6", DESCRIPTION, "n", "9")
     run()
     output = capsys.readouterr().out
     assert "# Zasady projektu" in output
@@ -349,7 +350,7 @@ def test_create_task_option_rejected_draft_is_not_saved(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answer: str
 ) -> None:
     _mock_draft_task(monkeypatch)
-    _feed_input(monkeypatch, "6", DESCRIPTION, answer, "8")
+    _feed_input(monkeypatch, "6", DESCRIPTION, answer, "9")
     run()
     assert list_tasks() == []
     assert "Task not saved." in capsys.readouterr().out
@@ -359,7 +360,7 @@ def test_create_task_option_empty_description(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     drafted = _mock_draft_task(monkeypatch)
-    _feed_input(monkeypatch, "6", "   ", "8")
+    _feed_input(monkeypatch, "6", "   ", "9")
     run()
     assert drafted == []
     assert "Error: task description is empty" in capsys.readouterr().out
@@ -372,7 +373,7 @@ def test_create_task_option_handles_friday_error(
         raise RuntimeError("session failed")
 
     monkeypatch.setattr("jarvis.agent.draft_task", failing_draft_task)
-    _feed_input(monkeypatch, "6", DESCRIPTION, "8")
+    _feed_input(monkeypatch, "6", DESCRIPTION, "9")
     run()
     assert "Error: Friday failed (session failed)" in capsys.readouterr().out
     assert list_tasks() == []
@@ -387,14 +388,14 @@ def test_create_task_option_handles_save_error(
         raise PermissionError("access denied")
 
     monkeypatch.setattr("jarvis.tasks.create_task", failing_create_task)
-    _feed_input(monkeypatch, "6", DESCRIPTION, "t", "8")
+    _feed_input(monkeypatch, "6", DESCRIPTION, "t", "9")
     run()
     assert "Error: could not save task (access denied)" in capsys.readouterr().out
 
 
 def test_create_task_option_cleans_title(monkeypatch: pytest.MonkeyPatch) -> None:
     _mock_draft_task(monkeypatch, title='Zasady: "projektu"/podsumowanie?. ')
-    _feed_input(monkeypatch, "6", DESCRIPTION, "t", "8")
+    _feed_input(monkeypatch, "6", DESCRIPTION, "t", "9")
     run()
     assert list_tasks() == ["Zasady projektu podsumowanie"]
 
@@ -403,7 +404,7 @@ def test_create_task_option_unusable_title(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _mock_draft_task(monkeypatch, title="???")
-    _feed_input(monkeypatch, "6", DESCRIPTION, "8")
+    _feed_input(monkeypatch, "6", DESCRIPTION, "9")
     run()
     assert "Error: Friday returned an unusable task title" in capsys.readouterr().out
     assert list_tasks() == []
@@ -414,7 +415,7 @@ def test_create_task_option_never_overwrites_existing_task(
 ) -> None:
     create_task("zasady projektu", "old")
     _mock_draft_task(monkeypatch)
-    _feed_input(monkeypatch, "6", DESCRIPTION, "t", "8")
+    _feed_input(monkeypatch, "6", DESCRIPTION, "t", "9")
     run()
     assert load_task("zasady projektu") == "# zasady projektu\n\nold"
     assert load_task("Zasady projektu (2)") == f"# Zasady projektu (2)\n\n{DRAFT_BODY}"
@@ -428,7 +429,7 @@ def test_conversation_creates_task_and_runs_friday(
 ) -> None:
     drafted = _mock_draft_task(monkeypatch)
     calls = _mock_run_friday(monkeypatch, report="Plan from Friday")
-    _feed_input(monkeypatch, "7", DESCRIPTION, "t", "n", "exit", "8")
+    _feed_input(monkeypatch, "7", DESCRIPTION, "t", "n", "exit", "9")
     run()
     assert drafted == [DESCRIPTION]
     assert load_task("Zasady projektu") == f"# Zasady projektu\n\n{DRAFT_BODY}"
@@ -439,7 +440,7 @@ def test_conversation_creates_task_and_runs_friday(
 def test_conversation_passes_write_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     _mock_draft_task(monkeypatch)
     calls = _mock_run_friday(monkeypatch)
-    _feed_input(monkeypatch, "7", DESCRIPTION, "t", "t", "exit", "8")
+    _feed_input(monkeypatch, "7", DESCRIPTION, "t", "t", "exit", "9")
     run()
     assert calls == [(TASK_PATH, True)]
 
@@ -450,8 +451,8 @@ def test_conversation_exit_words_end_loop(
 ) -> None:
     drafted = _mock_draft_task(monkeypatch)
     calls = _mock_run_friday(monkeypatch)
-    # If the loop did not end, "8" would be treated as a task description.
-    _feed_input(monkeypatch, "7", word, "8")
+    # If the loop did not end, "9" would be treated as a task description.
+    _feed_input(monkeypatch, "7", word, "9")
     run()
     assert drafted == []
     assert calls == []
@@ -462,7 +463,7 @@ def test_conversation_handles_several_tasks(monkeypatch: pytest.MonkeyPatch) -> 
     drafted = _mock_draft_task(monkeypatch)
     calls = _mock_run_friday(monkeypatch)
     _feed_input(
-        monkeypatch, "7", "first", "t", "n", "second", "t", "n", "koniec", "8"
+        monkeypatch, "7", "first", "t", "n", "second", "t", "n", "koniec", "9"
     )
     run()
     assert drafted == ["first", "second"]
@@ -477,7 +478,7 @@ def test_conversation_rejected_draft_returns_to_loop(
 ) -> None:
     _mock_draft_task(monkeypatch)
     calls = _mock_run_friday(monkeypatch)
-    _feed_input(monkeypatch, "7", DESCRIPTION, "n", "exit", "8")
+    _feed_input(monkeypatch, "7", DESCRIPTION, "n", "exit", "9")
     run()
     output = capsys.readouterr().out
     assert calls == []
@@ -490,7 +491,7 @@ def test_conversation_empty_description_continues(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     drafted = _mock_draft_task(monkeypatch)
-    _feed_input(monkeypatch, "7", "   ", "exit", "8")
+    _feed_input(monkeypatch, "7", "   ", "exit", "9")
     run()
     output = capsys.readouterr().out
     assert drafted == []
@@ -506,7 +507,7 @@ def test_conversation_draft_error_continues(
 
     monkeypatch.setattr("jarvis.agent.draft_task", failing_draft_task)
     calls = _mock_run_friday(monkeypatch)
-    _feed_input(monkeypatch, "7", DESCRIPTION, "exit", "8")
+    _feed_input(monkeypatch, "7", DESCRIPTION, "exit", "9")
     run()
     output = capsys.readouterr().out
     assert calls == []
@@ -524,7 +525,7 @@ def test_conversation_save_error_skips_friday(
         raise PermissionError("access denied")
 
     monkeypatch.setattr("jarvis.tasks.create_task", failing_create_task)
-    _feed_input(monkeypatch, "7", DESCRIPTION, "t", "exit", "8")
+    _feed_input(monkeypatch, "7", DESCRIPTION, "t", "exit", "9")
     run()
     output = capsys.readouterr().out
     assert calls == []
@@ -541,7 +542,7 @@ def test_conversation_friday_error_continues(
         raise RuntimeError("session failed")
 
     monkeypatch.setattr("jarvis.agent.run_friday", failing_run_friday)
-    _feed_input(monkeypatch, "7", DESCRIPTION, "t", "n", "exit", "8")
+    _feed_input(monkeypatch, "7", DESCRIPTION, "t", "n", "exit", "9")
     run()
     output = capsys.readouterr().out
     assert "Error: Friday failed (session failed)" in output
@@ -557,7 +558,7 @@ def test_conversation_saves_report_to_obsidian(
     monkeypatch.setenv(obsidian.VAULT_ENV_VARIABLE, str(vault))
     _mock_draft_task(monkeypatch)
     _mock_run_friday(monkeypatch, report="Plan from Friday")
-    _feed_input(monkeypatch, "7", DESCRIPTION, "t", "n", "exit", "8")
+    _feed_input(monkeypatch, "7", DESCRIPTION, "t", "n", "exit", "9")
     run()
     reports = list((vault / "Jarvis" / "Friday").glob("Raport Fridaya - Zasady projektu *.md"))
     assert len(reports) == 1
@@ -569,7 +570,7 @@ def test_conversation_vault_not_set_keeps_report_in_terminal(
 ) -> None:
     _mock_draft_task(monkeypatch)
     _mock_run_friday(monkeypatch, report="Plan from Friday")
-    _feed_input(monkeypatch, "7", DESCRIPTION, "t", "n", "exit", "8")
+    _feed_input(monkeypatch, "7", DESCRIPTION, "t", "n", "exit", "9")
     run()
     output = capsys.readouterr().out
     assert "Plan from Friday" in output

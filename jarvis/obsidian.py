@@ -6,7 +6,9 @@ from pathlib import Path
 
 VAULT_ENV_VARIABLE = "OBSIDIAN_VAULT_PATH"
 FRIDAY_FOLDER = Path("Jarvis") / "Friday"
+RESEARCH_FOLDER = Path("Jarvis") / "Research"
 REPORT_TITLE_PREFIX = "Raport Fridaya - "
+RESEARCH_TITLE_PREFIX = "Research - "
 MARKDOWN_EXTENSION = ".md"
 
 
@@ -35,9 +37,8 @@ def get_vault_path() -> Path:
     return vault
 
 
-def _report_path(folder: Path, task_title: str, day: date) -> Path:
-    """Build a report path that does not collide with an existing file."""
-    stem = f"{REPORT_TITLE_PREFIX}{task_title} {day.isoformat()}"
+def _report_path(folder: Path, stem: str) -> Path:
+    """Build a report path from a file stem that does not collide with an existing file."""
     path = folder / f"{stem}{MARKDOWN_EXTENSION}"
     counter = 2
     while path.exists():
@@ -46,12 +47,47 @@ def _report_path(folder: Path, task_title: str, day: date) -> Path:
     return path
 
 
-def save_friday_report(task_title: str, report: str, day: date | None = None) -> str:
-    """Save Friday's report as a new Markdown file in the vault.
+def save_report(
+    subfolder: Path, prefix: str, title: str, report: str, day: date | None = None
+) -> str:
+    """Save a report as a new Markdown file in a vault subfolder.
 
-    The file goes to ``<vault>/Jarvis/Friday/`` and is named
-    ``Raport Fridaya - <task title> <YYYY-MM-DD>.md``. Existing files are never
-    overwritten: a second report on the same day gets a `` (2)`` suffix, and so on.
+    The file is named ``<prefix><title> <YYYY-MM-DD>.md``. Existing files are
+    never overwritten: a second report on the same day gets a `` (2)`` suffix,
+    and so on. The subfolder is created if missing; the vault itself is not.
+
+    Args:
+        subfolder: Folder inside the vault, e.g. ``Jarvis/Friday``.
+        prefix: Text put before the title in the file name.
+        title: Report title used in the file name.
+        report: Report text.
+        day: Date used in the file name; defaults to today.
+
+    Returns:
+        Path to the saved file as a string.
+
+    Raises:
+        VaultConfigError: If the vault path is not configured or does not exist.
+        ValueError: If the title is empty or contains path components.
+        OSError: If the folder or file cannot be written.
+    """
+    if not title or title in (".", "..") or "/" in title or "\\" in title:
+        raise ValueError(f"Invalid report title: {title!r}")
+    folder = get_vault_path() / subfolder
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = f"{prefix}{title} {(day or date.today()).isoformat()}"
+    path = _report_path(folder, stem)
+    # Mode "x" fails instead of overwriting if the file appeared in the meantime.
+    with path.open("x", encoding="utf-8") as file:
+        file.write(report)
+    return str(path)
+
+
+def save_friday_report(task_title: str, report: str, day: date | None = None) -> str:
+    """Save Friday's report to ``<vault>/Jarvis/Friday/``.
+
+    The file is named ``Raport Fridaya - <task title> <YYYY-MM-DD>.md``;
+    see save_report for the naming and no-overwrite rules.
 
     Args:
         task_title: Title of the task Friday worked on.
@@ -66,12 +102,26 @@ def save_friday_report(task_title: str, report: str, day: date | None = None) ->
         ValueError: If the task title is empty or contains path components.
         OSError: If the folder or file cannot be written.
     """
-    if not task_title or task_title in (".", "..") or "/" in task_title or "\\" in task_title:
-        raise ValueError(f"Invalid task title: {task_title!r}")
-    folder = get_vault_path() / FRIDAY_FOLDER
-    folder.mkdir(parents=True, exist_ok=True)
-    path = _report_path(folder, task_title, day or date.today())
-    # Mode "x" fails instead of overwriting if the file appeared in the meantime.
-    with path.open("x", encoding="utf-8") as file:
-        file.write(report)
-    return str(path)
+    return save_report(FRIDAY_FOLDER, REPORT_TITLE_PREFIX, task_title, report, day)
+
+
+def save_research_report(topic: str, report: str, day: date | None = None) -> str:
+    """Save a web research report to ``<vault>/Jarvis/Research/``.
+
+    The file is named ``Research - <topic> <YYYY-MM-DD>.md``;
+    see save_report for the naming and no-overwrite rules.
+
+    Args:
+        topic: Research topic used in the file name (must be file-name safe).
+        report: Research report text.
+        day: Date used in the file name; defaults to today.
+
+    Returns:
+        Path to the saved file as a string.
+
+    Raises:
+        VaultConfigError: If the vault path is not configured or does not exist.
+        ValueError: If the topic is empty or contains path components.
+        OSError: If the folder or file cannot be written.
+    """
+    return save_report(RESEARCH_FOLDER, RESEARCH_TITLE_PREFIX, topic, report, day)
