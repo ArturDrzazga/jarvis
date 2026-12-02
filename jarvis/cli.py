@@ -12,12 +12,14 @@ MENU_OPTIONS: dict[str, str] = {
     "4": "Pokaż zadania",
     "5": "Uruchom Fridaya na zadaniu",
     "6": "Utwórz zadanie z opisu",
-    "7": "Wyjście",
+    "7": "Tryb rozmowy",
+    "8": "Wyjście",
 }
 
-EXIT_CHOICE = "7"
+EXIT_CHOICE = "8"
 TASKS_FOLDER = "tasks"
 YES_ANSWERS = ("t", "tak", "y", "yes")
+CONVERSATION_EXIT_WORDS = ("exit", "koniec")
 INVALID_TITLE_CHARS = '<>:"/\\|?*'
 MAX_TITLE_LENGTH = 60
 
@@ -134,20 +136,16 @@ def _save_report(task_title: str, report: str) -> None:
     print(f"Report saved to Obsidian: {path}")
 
 
-def run_friday_on_task() -> None:
-    """Let the user pick a task, run Friday on it and save the report to Obsidian.
+def _run_friday_and_report(title: str) -> None:
+    """Run Friday on a saved task, print the report and save it to Obsidian.
 
     Friday is read-only unless the user explicitly allows writes for this run;
     even then each change is limited to tasks/ and notes/ and needs approval
-    (see jarvis.agent). Authentication uses the claude.ai login.
+    (see jarvis.agent). Errors are reported, never raised.
+
+    Args:
+        title: Title of a task stored in the tasks folder.
     """
-    titles = tasks.list_tasks(TASKS_FOLDER)
-    if not titles:
-        print("No tasks yet.")
-        return
-    title = _select_task(titles)
-    if title is None:
-        return
     allow_write = _ask_allow_write()
     if allow_write:
         print("Write mode on: tasks/ and notes/ only, each change needs your approval.")
@@ -164,6 +162,21 @@ def run_friday_on_task() -> None:
     print(report)
     print()
     _save_report(title, report)
+
+
+def run_friday_on_task() -> None:
+    """Let the user pick a task, run Friday on it and save the report to Obsidian.
+
+    Authentication uses the claude.ai login (see jarvis.agent).
+    """
+    titles = tasks.list_tasks(TASKS_FOLDER)
+    if not titles:
+        print("No tasks yet.")
+        return
+    title = _select_task(titles)
+    if title is None:
+        return
+    _run_friday_and_report(title)
 
 
 def _clean_title(raw: str) -> str:
@@ -205,6 +218,49 @@ def _unique_title(title: str, existing: list[str]) -> str:
     return candidate
 
 
+def _draft_and_save(description: str) -> str | None:
+    """Draft a task with Friday, show it and save it after the user approves.
+
+    Friday (read-only) drafts the title and body; Jarvis cleans the title,
+    avoids overwriting existing tasks and saves only after an explicit yes.
+    Errors are reported, never raised.
+
+    Args:
+        description: One-line description of the task; must not be empty.
+
+    Returns:
+        Title of the saved task, or None if nothing was saved.
+    """
+    print("Friday is drafting the task ...")
+    try:
+        draft = agent.draft_task(description)
+    # Any failure inside the SDK session must not crash the menu loop.
+    except Exception as error:  # noqa: BLE001
+        print(f"Error: Friday failed ({error})")
+        return None
+    title = _clean_title(draft.title)
+    if not title:
+        print("Error: Friday returned an unusable task title")
+        return None
+    title = _unique_title(title, tasks.list_tasks(TASKS_FOLDER))
+    print()
+    print("=== Task draft ===")
+    print(f"# {title}")
+    print()
+    print(draft.body)
+    print()
+    if not _ask_yes("Zapisać zadanie? (t/n): "):
+        print("Task not saved.")
+        return None
+    try:
+        path = tasks.create_task(title, draft.body, folder=TASKS_FOLDER)
+    except (OSError, ValueError) as error:
+        print(f"Error: could not save task ({error})")
+        return None
+    print(f"Task created: {path}")
+    return title
+
+
 def create_task_from_description() -> None:
     """Turn a one-line description into a task with Friday's help.
 
@@ -215,33 +271,28 @@ def create_task_from_description() -> None:
     if not description:
         print("Error: task description is empty")
         return
-    print("Friday is drafting the task ...")
-    try:
-        draft = agent.draft_task(description)
-    # Any failure inside the SDK session must not crash the menu loop.
-    except Exception as error:  # noqa: BLE001
-        print(f"Error: Friday failed ({error})")
-        return
-    title = _clean_title(draft.title)
-    if not title:
-        print("Error: Friday returned an unusable task title")
-        return
-    title = _unique_title(title, tasks.list_tasks(TASKS_FOLDER))
-    print()
-    print("=== Task draft ===")
-    print(f"# {title}")
-    print()
-    print(draft.body)
-    print()
-    if not _ask_yes("Zapisać zadanie? (t/n): "):
-        print("Task not saved.")
-        return
-    try:
-        path = tasks.create_task(title, draft.body, folder=TASKS_FOLDER)
-    except (OSError, ValueError) as error:
-        print(f"Error: could not save task ({error})")
-        return
-    print(f"Task created: {path}")
+    _draft_and_save(description)
+
+
+def conversation_mode() -> None:
+    """Chat loop: each sentence becomes a task that Friday drafts and then runs.
+
+    Approving a draft ("t") both saves the task and starts Friday on it, after
+    the usual question about write access. Errors are reported and the
+    conversation continues. Typing "exit" or "koniec" returns to the menu.
+    """
+    print("Tryb rozmowy. Wpisz 'exit' lub 'koniec', aby wrócić do menu.")
+    while True:
+        description = input("Jarvis> ").strip()
+        if description.lower() in CONVERSATION_EXIT_WORDS:
+            print("Back to menu.")
+            return
+        if not description:
+            print("Error: task description is empty")
+            continue
+        title = _draft_and_save(description)
+        if title is not None:
+            _run_friday_and_report(title)
 
 
 ACTIONS: dict[str, Callable[[], None]] = {
@@ -251,6 +302,7 @@ ACTIONS: dict[str, Callable[[], None]] = {
     "4": show_tasks,
     "5": run_friday_on_task,
     "6": create_task_from_description,
+    "7": conversation_mode,
 }
 
 
