@@ -56,17 +56,33 @@ Budowa Jarvisa (osobisty asystent AI, główny koordynator) oraz Fridaya (agent 
   - "t" oznacza zapis zadania i od razu uruchomienie Fridaya (z pytaniem o tryb zapisu, jak w opcji 5)
   - raport w terminalu i w Obsidianie (Jarvis/Friday/)
   - błędy nie przerywają rozmowy; "exit" lub "koniec" wraca do menu
+  - "szukaj: ..." lub "research: ..." uruchamia research; "rozwiń" pokazuje sekcję ostatniego researchu
+  - bez prefiksu zdanie zawsze jest zadaniem (brak automatycznej klasyfikacji)
 - Opcja 8 "Research w internecie" (moduł research.py)
   - osobny agent z dostępem tylko do WebSearch i WebFetch (bez plików, Bash i ustawień projektu)
-  - odpowiedź po polsku: podsumowanie, najważniejsze ustalenia, lista źródeł
+  - odpowiedź po polsku w JSON: digest + pełny raport
+  - digest (do ok. 500 tokenów): bezpośrednia odpowiedź, 3-7 kluczowych faktów, źródła, poziom pewności
+  - użytkownik widzi digest; "rozwiń" pokazuje jedną wybraną sekcję pełnego raportu, nie cały raport
   - raport do Obsidiana: <OBSIDIAN_VAULT_PATH>/Jarvis/Research/"Research - <temat> <data>.md"
+    (zapytanie, digest i pełny raport)
   - te same zasady co dla raportów Fridaya: data w nazwie, sufiks " (2)", brak nadpisywania
+  - bez vaultu: komunikat, pełny raport dostępny przez "rozwiń" do końca sesji
+- Pamięć sesji (moduł session_memory.py)
+  - jedna notatka na uruchomienie: notes/session-YYYY-MM-DD-HHMM.md (notes/ jest w .gitignore)
+  - plik tworzony przy pierwszym zdarzeniu; sesja bez zdarzeń nie zostawia pliku
+  - wpisy zapisywane od razu, bez pytania: zadania, research (z digestem), decyzje użytkownika
+    (zapis zadania, tryb zapisu Fridaya, każde zatwierdzenie/odrzucenie zapisu Fridaya), wyniki Fridaya
+  - "## Podsumowanie sesji": co ustaliliśmy, co zrobiliśmy, otwarte pytania, następne kroki
+  - podsumowanie pisze agent bez żadnych narzędzi; gdy zawiedzie, powstaje z listy wpisów
+  - aktualizowane przy wyjściu z trybu rozmowy i przy zamknięciu Jarvisa (także Ctrl+C);
+    sekcja jest zastępowana, wpisy przebiegu zostają
 - Aktualne menu: 1-4 notatki i zadania, 5 Friday na zadaniu, 6 zadanie z opisu,
   7 tryb rozmowy, 8 research, 9 wyjście
-- Testy przechodzą (140)
+- Testy przechodzą (180)
 
 ## Następne kroki
-- Ręczna próba opcji 6, 7 i 8 (odpowiedź w JSON i WebSearch przy logowaniu przez subskrypcję)
+- Ręczna próba opcji 6, 7, 8 i podsumowania sesji
+  (odpowiedź w JSON, WebSearch i agent podsumowujący przy logowaniu przez subskrypcję)
 - Rozszerzenie o kolejne agenty (mail, kalendarz)
 - Ewentualnie LangGraph dla złożonych przepływów
-- Zawężenie obsługi błędów Fridaya w CLI do konkretnych typów wyjątków SDK
+- Zawężenie obsługi błędów agentów w CLI do konkretnych typów wyjątków SDK
