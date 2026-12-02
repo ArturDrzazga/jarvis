@@ -19,23 +19,25 @@ def _configure_utf8() -> None:
 
 
 def main() -> None:
-    """Configure the terminal, run the menu and close the session note.
+    """Configure the terminal, offer cleanup of old files, run the menu, update the daily note.
 
-    The session note is created only when something happens; at the end
-    (also after Ctrl+C) its summary section is updated.
+    Old files are deleted only after the user approves (see cli.offer_cleanup).
+    The daily note is created only when something happens; at the end (also
+    after Ctrl+C) its summary section is updated.
     """
     _configure_utf8()
     session = SessionMemory()
     try:
+        cli.offer_cleanup(session)
         cli.run(session)
     except KeyboardInterrupt:
         print("\nInterrupted.")
     finally:
         if session.entries:
-            print("Updating session summary ...")
+            print("Updating daily summary ...")
             path = session.write_summary()
             if path is not None:
-                print(f"Session note: {path}")
+                print(f"Daily note: {path}")
 
 
 if __name__ == "__main__":

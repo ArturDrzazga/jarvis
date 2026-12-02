@@ -1,10 +1,11 @@
 """Basic terminal menu for Jarvis."""
 
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 from typing import Any
 
-from jarvis import agent, notes, obsidian, research, tasks
+from jarvis import agent, notes, obsidian, research, retention, tasks
 from jarvis.research import ResearchResult
 from jarvis.session_memory import SessionMemory
 
@@ -29,14 +30,15 @@ EXPAND_WORDS = ("rozwiń", "rozwin")
 EXPAND_HINT = "Powiedz »rozwiń«, aby zobaczyć szczegóły."
 INVALID_TITLE_CHARS = '<>:"/\\|?*'
 MAX_TITLE_LENGTH = 60
+MAX_LISTED_FILES = 20
 
-# State of the current run: the session note and the last research result.
+# State of the current run: the daily note and the last research result.
 _session: SessionMemory | None = None
 _last_research: ResearchResult | None = None
 
 
 def _log(kind: str, text: str, details: str | None = None) -> None:
-    """Add an entry to the session note, if a session is active."""
+    """Add an entry to the daily note, if a session is active."""
     if _session is not None:
         _session.log(kind, text, details)
 
@@ -439,13 +441,50 @@ def _research_query(text: str) -> str | None:
 
 
 def _write_session_summary() -> None:
-    """Update the summary section of the session note, if there is one."""
+    """Update the summary section of the daily note, if this run wrote to it."""
     if _session is None or not _session.entries:
         return
-    print("Updating session summary ...")
+    print("Updating daily summary ...")
     path = _session.write_summary()
     if path is not None:
-        print(f"Session note: {path}")
+        print(f"Daily note: {path}")
+
+
+def offer_cleanup(session: SessionMemory, today: date | None = None) -> None:
+    """Find Jarvis files older than RETENTION_DAYS and delete them after approval.
+
+    Lists the old files and asks "Usunąć? (t/n)". Nothing is deleted without
+    an explicit yes. The decision and the result are recorded in the daily note.
+    Without OBSIDIAN_VAULT_PATH only notes/ is checked, with a message.
+
+    Args:
+        session: Daily note to record the decision in.
+        today: The current date; defaults to today.
+    """
+    days = retention.retention_days()
+    scan = retention.find_old_files(today or date.today(), days)
+    if scan.vault_skipped:
+        print(f"Retention: {scan.vault_skipped}; Obsidian reports not checked.")
+    if not scan.files:
+        return
+    count = len(scan.files)
+    print(f"Znaleziono {count} plików starszych niż {days} dni:")
+    for path in scan.files[:MAX_LISTED_FILES]:
+        print(f"- {path}")
+    if count > MAX_LISTED_FILES:
+        print(f"... i {count - MAX_LISTED_FILES} więcej")
+    approved = _ask_yes("Usunąć? (t/n): ")
+    session.log("decyzja", f"Usunięcie {count} plików starszych niż {days} dni: {_answer_word(approved)}")
+    if not approved:
+        print("Nothing deleted.")
+        return
+    session.log("retencja", f"Usunięto {count} plików starszych niż {days} dni.")
+    deleted, errors = retention.delete_files(scan.files)
+    print(f"Deleted {deleted} files.")
+    if errors:
+        for message in errors:
+            print(f"Error: could not delete {message}")
+        session.log("retencja", f"Nie udało się usunąć {len(errors)} z {count} plików.")
 
 
 def conversation_mode() -> None:
@@ -456,9 +495,9 @@ def conversation_mode() -> None:
     - Any other sentence becomes a task: Friday drafts it, and approving the
       draft ("t") both saves the task and starts Friday on it, after the usual
       question about write access.
-    - "exit" or "koniec" returns to the menu and updates the session summary.
+    - "exit" or "koniec" returns to the menu and updates the daily summary.
 
-    Every interaction is recorded in the session note. Errors are reported and
+    Every interaction is recorded in the daily note. Errors are reported and
     the conversation continues.
     """
     print("Tryb rozmowy. 'szukaj: ...' = research, 'rozwiń' = szczegóły ostatniego researchu,")
@@ -511,7 +550,7 @@ def run(session: SessionMemory | None = None) -> None:
     """Run the main menu loop until the user chooses to exit.
 
     Args:
-        session: Session note to record events in; None records nothing.
+        session: Daily note to record events in; None records nothing.
     """
     global _session, _last_research
     _session = session

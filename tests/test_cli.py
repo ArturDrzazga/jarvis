@@ -1,5 +1,6 @@
 """Tests for the jarvis.cli module."""
 
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -7,7 +8,7 @@ import pytest
 
 from jarvis import obsidian
 from jarvis.agent import TaskDraft
-from jarvis.cli import get_choice, run, show_menu
+from jarvis.cli import get_choice, offer_cleanup, run, show_menu
 from jarvis.notes import load_note, save_note
 from jarvis.research import ResearchResult, Source
 from jarvis.session_memory import SessionMemory
@@ -607,14 +608,14 @@ def _mock_research(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 def _session(summary: dict[str, list[str]] | None = None) -> SessionMemory:
-    """Create a session in ./notes with a fake summarizer (no agent call)."""
+    """Create a session writing to ./notes with a fake summarizer (no agent call)."""
     data = summary or {"agreed": ["A"], "done": ["B"], "open_questions": [], "next_steps": ["C"]}
     return SessionMemory(summarizer=lambda _log: data)
 
 
 def _session_text() -> str:
-    """Return the content of the only session file in ./notes."""
-    files = list(Path("notes").glob("session-*.md"))
+    """Return the content of the only daily note in ./notes."""
+    files = list(Path("notes").glob("????-??-??.md"))
     assert len(files) == 1
     return files[0].read_text(encoding="utf-8")
 
@@ -687,7 +688,7 @@ def test_session_records_conversation_and_writes_summary_on_exit(
     assert "[decyzja] Zapis plików przez Fridaya przy zadaniu „Zasady projektu”: nie" in text
     assert "[Friday] Wykonano zadanie „Zasady projektu”; raport: tylko w terminalu" in text
     assert "[rozmowa] Koniec trybu rozmowy" in text
-    assert text.count("## Podsumowanie sesji") == 1
+    assert text.count("## Podsumowanie dnia") == 1
     assert "### Co ustaliliśmy\n\n- A" in text
 
 
@@ -732,3 +733,86 @@ def test_run_without_session_writes_no_session_file(monkeypatch: pytest.MonkeyPa
     _feed_input(monkeypatch, "7", "szukaj: AI news", "exit", "9")
     run()
     assert not Path("notes").exists()
+
+
+# --- retention cleanup at startup ----------------------------------------------
+
+TODAY = date(2026, 12, 2)
+
+
+def _old_daily_notes(*days: str) -> list[Path]:
+    """Create daily notes for the given dates in ./notes."""
+    Path("notes").mkdir(exist_ok=True)
+    paths = [Path("notes") / f"{day}.md" for day in days]
+    for path in paths:
+        path.write_text("old", encoding="utf-8")
+    return paths
+
+
+def test_cleanup_deletes_old_files_after_yes_and_logs_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = _old_daily_notes("2026-10-01", "2026-10-02")
+    kept = _old_daily_notes("2026-11-20")[0]
+    session = SessionMemory(now=lambda: datetime(2026, 12, 2, 9, 0), summarizer=lambda _log: {})
+    _feed_input(monkeypatch, "t")
+    offer_cleanup(session, today=TODAY)
+    output = capsys.readouterr().out
+    assert "Znaleziono 2 plików starszych niż 30 dni:" in output
+    assert not any(path.exists() for path in old)
+    assert kept.exists()
+    text = (Path("notes") / "2026-12-02.md").read_text(encoding="utf-8")
+    assert "[decyzja] Usunięcie 2 plików starszych niż 30 dni: tak" in text
+    assert "[retencja] Usunięto 2 plików starszych niż 30 dni." in text
+
+
+def test_cleanup_keeps_files_after_no_and_logs_decision(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = _old_daily_notes("2026-10-01")
+    session = SessionMemory(now=lambda: datetime(2026, 12, 2, 9, 0), summarizer=lambda _log: {})
+    _feed_input(monkeypatch, "n")
+    offer_cleanup(session, today=TODAY)
+    assert old[0].exists()
+    assert "Nothing deleted." in capsys.readouterr().out
+    text = (Path("notes") / "2026-12-02.md").read_text(encoding="utf-8")
+    assert "[decyzja] Usunięcie 1 plików starszych niż 30 dni: nie" in text
+    assert "[retencja]" not in text
+
+
+def test_cleanup_without_old_files_asks_nothing_and_writes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _old_daily_notes("2026-11-30")
+    session = SessionMemory(summarizer=lambda _log: {})
+    _feed_input(monkeypatch)  # any input() call would raise StopIteration
+    offer_cleanup(session, today=TODAY)
+    assert session.entries == []
+    assert not (Path("notes") / "2026-12-02.md").exists()
+
+
+def test_cleanup_without_vault_checks_notes_and_shows_message(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = _old_daily_notes("2026-10-01")
+    session = SessionMemory(now=lambda: datetime(2026, 12, 2, 9, 0), summarizer=lambda _log: {})
+    _feed_input(monkeypatch, "t")
+    offer_cleanup(session, today=TODAY)
+    output = capsys.readouterr().out
+    assert "Retention: OBSIDIAN_VAULT_PATH is not set; Obsidian reports not checked." in output
+    assert not old[0].exists()
+
+
+def test_cleanup_reports_files_that_could_not_be_deleted(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _old_daily_notes("2026-10-01")
+    session = SessionMemory(now=lambda: datetime(2026, 12, 2, 9, 0), summarizer=lambda _log: {})
+    monkeypatch.setattr(
+        "jarvis.retention.delete_files", lambda files: (0, [f"{files[0]}: access denied"])
+    )
+    _feed_input(monkeypatch, "t")
+    offer_cleanup(session, today=TODAY)
+    assert "Error: could not delete" in capsys.readouterr().out
+    text = (Path("notes") / "2026-12-02.md").read_text(encoding="utf-8")
+    assert "[retencja] Nie udało się usunąć 1 z 1 plików." in text
