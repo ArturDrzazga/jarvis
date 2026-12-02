@@ -25,7 +25,16 @@ Budowa Jarvisa (osobisty asystent AI, główny koordynator) oraz Fridaya (agent 
 - Dodano .gitignore (env, pycache, IDE, notes/, tasks/)
 - Testy przechodzą (35)
 
+## Status na 2026-12-02
+
+- Dodano test run_friday z mockiem query() (bez faktycznego wywołania SDK)
+- Dodano opcję menu 5 "Uruchom Fridaya na zadaniu" (Wyjście przeniesione na 6)
+  - wybór zadania z tasks/ po numerze, raport Fridaya wypisywany w terminalu
+  - obsługa błędów: brak zadań, nieprawidłowy numer, błąd Fridaya
+- Testy przechodzą (43)
+
 ## Następne kroki
-- Opcja menu: "Uruchom Fridaya na zadaniu"
+- Ręczna próba opcji 5 z prawdziwym Fridayem na przykładowym zadaniu
+- Zawężenie obsługi błędów Fridaya w CLI do konkretnych typów wyjątków SDK
 - Integracja Jarvis → Friday przez SDK
 - Decyzja o uprawnieniach Fridaya do zmian w plikach (obecnie tylko odczyt)
