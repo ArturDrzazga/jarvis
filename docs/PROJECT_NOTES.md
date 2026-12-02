@@ -75,14 +75,17 @@ Budowa Jarvisa (osobisty asystent AI, główny koordynator) oraz Fridaya (agent 
     po północy wpisy trafiają do pliku nowego dnia
   - wpisy zapisywane od razu, bez pytania: zadania, research (z digestem), decyzje użytkownika
     (zapis zadania, tryb zapisu Fridaya, każde zatwierdzenie/odrzucenie zapisu Fridaya), wyniki Fridaya
-  - "## Podsumowanie dnia" obejmuje cały dzień (wszystkie uruchomienia): co ustaliliśmy,
+  - "## Podsumowanie dnia" powstaje tylko po komendzie /end-day (w menu lub w trybie rozmowy),
+    nie przy każdym wyjściu z sesji
+  - obejmuje wszystkie wpisy z całego dnia (wszystkie uruchomienia): co ustaliliśmy,
     co zrobiliśmy, otwarte pytania, następne kroki
   - podsumowanie pisze agent bez żadnych narzędzi; gdy zawiedzie, powstaje z listy wpisów
-  - aktualizowane przy wyjściu z trybu rozmowy i przy zamknięciu Jarvisa (także Ctrl+C);
-    sekcja jest zastępowana, wpisy przebiegu zostają
+  - kolejne /end-day tego samego dnia zastępuje sekcję, wpisy przebiegu zostają
   - stare notes/session-*.md zostają bez konwersji
 - Retencja starych plików (moduł retention.py)
-  - przy starcie Jarvis szuka plików starszych niż RETENTION_DAYS (zmienna środowiskowa, domyślnie 30;
+  - uruchamiana na końcu sesji: przy wyjściu z trybu rozmowy lub z Jarvisa, raz na uruchomienie
+    (nie przy starcie, nie po Ctrl+C); nie tworzy podsumowania dnia
+  - szuka plików starszych niż RETENTION_DAYS (zmienna środowiskowa, domyślnie 30;
     niepoprawna wartość lub < 1 → ostrzeżenie i 30)
   - tylko pliki tworzone przez Jarvisa: notes/YYYY-MM-DD.md, notes/session-*.md,
     Jarvis/Friday/"Raport Fridaya - *.md", Jarvis/Research/"Research - *.md"; ręczne notatki nietknięte
@@ -92,11 +95,11 @@ Budowa Jarvisa (osobisty asystent AI, główny koordynator) oraz Fridaya (agent 
   - bez OBSIDIAN_VAULT_PATH: czyszczone tylko notes/, vault pominięty z komunikatem
 - Dodano JARVIS_RULES.md: stałe zasady pracy Jarvisa i Fridaya (autoryzacja, uprawnienia, Git, jakość kodu)
 - Aktualne menu: 1-4 notatki i zadania, 5 Friday na zadaniu, 6 zadanie z opisu,
-  7 tryb rozmowy, 8 research, 9 wyjście
-- Testy przechodzą (203)
+  7 tryb rozmowy, 8 research, 9 wyjście; komenda /end-day = zamknięcie dnia
+- Testy przechodzą (214)
 
 ## Następne kroki
-- Ręczna próba opcji 6, 7, 8, podsumowania dnia i czyszczenia przy starcie
+- Ręczna próba opcji 6, 7, 8, komendy /end-day i czyszczenia na końcu sesji
   (odpowiedź w JSON, WebSearch i agent podsumowujący przy logowaniu przez subskrypcję)
 - Rozszerzenie o kolejne agenty (mail, kalendarz)
 - Ewentualnie LangGraph dla złożonych przepływów
