@@ -31,10 +31,24 @@ Budowa Jarvisa (osobisty asystent AI, główny koordynator) oraz Fridaya (agent 
 - Dodano opcję menu 5 "Uruchom Fridaya na zadaniu" (Wyjście przeniesione na 6)
   - wybór zadania z tasks/ po numerze, raport Fridaya wypisywany w terminalu
   - obsługa błędów: brak zadań, nieprawidłowy numer, błąd Fridaya
-- Testy przechodzą (43)
+- Raporty Fridaya zapisywane do Obsidiana (moduł obsidian.py)
+  - lokalizacja: <OBSIDIAN_VAULT_PATH>/Jarvis/Friday/ (podfolder tworzony automatycznie)
+  - nazwa pliku: "Raport Fridaya - <tytuł> <data>.md", np. "Raport Fridaya - setup 2026-12-02.md"
+  - data w nazwie zachowuje historię; kolejny raport z tego samego dnia dostaje sufiks " (2)", " (3)"…
+  - istniejące pliki nigdy nie są nadpisywane
+  - ścieżka vaultu tylko ze zmiennej środowiskowej OBSIDIAN_VAULT_PATH (nie trafia do repo)
+  - brak zmiennej lub błąd zapisu: raport nadal widoczny w terminalu, nic nie trafia do notes/
+- Tryb zapisu Fridaya (agent.py)
+  - domyślnie tylko odczyt: Read, Glob, Grep
+  - z allow_write=True: dodatkowo Write i Edit, wyłącznie w tasks/ i notes/
+  - każdy zapis wymaga zatwierdzenia użytkownika w terminalu (domyślna odpowiedź: nie)
+  - zapis poza tasks/ i notes/ (np. jarvis/, tests/, .env, poza repo) odrzucany bez pytania
+  - Bash i inne narzędzia niedostępne
+  - opcja 5 pyta "Pozwolić Fridayowi na zapis plików? (t/n)"; tylko wyraźne "t" włącza zapis
+- Testy przechodzą (83)
 
 ## Następne kroki
-- Ręczna próba opcji 5 z prawdziwym Fridayem na przykładowym zadaniu
+- Ręczna próba opcji 5 z prawdziwym Fridayem: tryb tylko do odczytu oraz tryb zapisu
+  (sprawdzić, że pytanie o zatwierdzenie pojawia się przed zapisem)
 - Zawężenie obsługi błędów Fridaya w CLI do konkretnych typów wyjątków SDK
 - Integracja Jarvis → Friday przez SDK
-- Decyzja o uprawnieniach Fridaya do zmian w plikach (obecnie tylko odczyt)
