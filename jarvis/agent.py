@@ -2,15 +2,33 @@
 
 import asyncio
 import os
+from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
-from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
+from claude_agent_sdk import (
+    ClaudeAgentOptions,
+    PermissionResultAllow,
+    PermissionResultDeny,
+    ResultMessage,
+    ToolPermissionContext,
+    query,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FRIDAY_DEFINITION = REPO_ROOT / ".claude" / "agents" / "friday.md"
 READ_ONLY_TOOLS = ["Read", "Glob", "Grep"]
+WRITE_TOOLS = ["Write", "Edit"]
+WRITABLE_DIRS = ("tasks", "notes")
 MAX_TURNS = 20
 API_KEY_VARIABLES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+PREVIEW_CHARS = 2000
+
+PermissionResult = PermissionResultAllow | PermissionResultDeny
+ApprovalCallback = Callable[[str, dict[str, Any]], bool]
+PermissionHandler = Callable[
+    [str, dict[str, Any], ToolPermissionContext], Awaitable[PermissionResult]
+]
 
 
 def _load_friday_prompt() -> str:
@@ -36,20 +54,136 @@ def _ensure_subscription_auth() -> None:
             )
 
 
-async def _run(prompt: str) -> str:
-    """Run one Friday session and return its final report."""
-    options = ClaudeAgentOptions(
+def resolve_writable_path(file_path: str) -> Path | None:
+    """Return the resolved path if Friday may write it, otherwise None.
+
+    Only files strictly inside one of WRITABLE_DIRS in the repository qualify.
+    Relative paths are taken from the repository root; ``..`` and symlinks are
+    resolved before the check, so they cannot escape the allowed folders.
+
+    Args:
+        file_path: Path requested by a Write or Edit tool call.
+
+    Returns:
+        The resolved absolute path, or None if writing there is not allowed.
+    """
+    if not file_path:
+        return None
+    path = Path(file_path)
+    if not path.is_absolute():
+        path = REPO_ROOT / path
+    resolved = path.resolve()
+    for name in WRITABLE_DIRS:
+        root = (REPO_ROOT / name).resolve()
+        if resolved != root and resolved.is_relative_to(root):
+            return resolved
+    return None
+
+
+def _print_preview(label: str, text: str) -> None:
+    """Print a labelled, length-limited preview of text."""
+    print(f"--- {label} ---")
+    print(text[:PREVIEW_CHARS])
+    if len(text) > PREVIEW_CHARS:
+        print(f"... ({len(text) - PREVIEW_CHARS} more characters)")
+
+
+def ask_in_terminal(tool_name: str, tool_input: dict[str, Any]) -> bool:
+    """Show a proposed file change and ask the user to approve it.
+
+    Args:
+        tool_name: Name of the tool Friday wants to use (Write or Edit).
+        tool_input: Arguments of the tool call.
+
+    Returns:
+        True if the user approved the change, False otherwise (the default).
+    """
+    print()
+    print(f"Friday wants to use {tool_name} on: {tool_input.get('file_path')}")
+    if tool_name == "Write":
+        _print_preview("Content", str(tool_input.get("content", "")))
+    else:
+        if tool_input.get("replace_all"):
+            print("(replace all occurrences)")
+        _print_preview("Replace", str(tool_input.get("old_string", "")))
+        _print_preview("With", str(tool_input.get("new_string", "")))
+    answer = input("Allow this change? [y/N]: ").strip().lower()
+    return answer in ("y", "yes", "t", "tak")
+
+
+def make_permission_handler(approve: ApprovalCallback) -> PermissionHandler:
+    """Build the can_use_tool callback that guards Friday's tool calls.
+
+    Read-only tools are allowed. Write and Edit are allowed only for paths
+    inside WRITABLE_DIRS and only after ``approve`` returns True. Every other
+    tool is denied.
+
+    Args:
+        approve: Function asked to approve each permitted write.
+
+    Returns:
+        An async permission handler for ClaudeAgentOptions.can_use_tool.
+    """
+    lock = asyncio.Lock()
+
+    async def handle(
+        tool_name: str, tool_input: dict[str, Any], context: ToolPermissionContext
+    ) -> PermissionResult:
+        if tool_name in READ_ONLY_TOOLS:
+            return PermissionResultAllow()
+        if tool_name not in WRITE_TOOLS:
+            return PermissionResultDeny(message=f"Tool {tool_name} is not available to Friday.")
+        if resolve_writable_path(str(tool_input.get("file_path", ""))) is None:
+            allowed = ", ".join(f"{name}/" for name in WRITABLE_DIRS)
+            return PermissionResultDeny(message=f"Friday may only write inside: {allowed}")
+        # One question at a time, even if Friday requests several writes at once.
+        async with lock:
+            approved = await asyncio.to_thread(approve, tool_name, tool_input)
+        if not approved:
+            return PermissionResultDeny(message="The user rejected this change.")
+        return PermissionResultAllow()
+
+    return handle
+
+
+def _build_options(allow_write: bool, approve: ApprovalCallback) -> ClaudeAgentOptions:
+    """Build the SDK options for one Friday session.
+
+    Args:
+        allow_write: Whether Write and Edit are available (each write still needs approval).
+        approve: Function asked to approve each write when allow_write is True.
+
+    Returns:
+        Configured ClaudeAgentOptions.
+    """
+    system_prompt = {
+        "type": "preset",
+        "preset": "claude_code",
+        "append": _load_friday_prompt(),
+    }
+    if not allow_write:
+        return ClaudeAgentOptions(
+            cwd=REPO_ROOT,
+            setting_sources=["project"],
+            system_prompt=system_prompt,
+            tools=READ_ONLY_TOOLS,
+            allowed_tools=READ_ONLY_TOOLS,
+            max_turns=MAX_TURNS,
+        )
+    # No allowed_tools here: every call goes through the permission handler.
+    return ClaudeAgentOptions(
         cwd=REPO_ROOT,
         setting_sources=["project"],
-        system_prompt={
-            "type": "preset",
-            "preset": "claude_code",
-            "append": _load_friday_prompt(),
-        },
-        tools=READ_ONLY_TOOLS,
-        allowed_tools=READ_ONLY_TOOLS,
+        system_prompt=system_prompt,
+        tools=READ_ONLY_TOOLS + WRITE_TOOLS,
+        permission_mode="default",
+        can_use_tool=make_permission_handler(approve),
         max_turns=MAX_TURNS,
     )
+
+
+async def _run(prompt: str, options: ClaudeAgentOptions) -> str:
+    """Run one Friday session and return its final report."""
     report: str | None = None
     async for message in query(prompt=prompt, options=options):
         if isinstance(message, ResultMessage):
@@ -61,15 +195,23 @@ async def _run(prompt: str) -> str:
     return report
 
 
-def run_friday(task_path: str) -> str:
+def run_friday(
+    task_path: str,
+    allow_write: bool = False,
+    approve: ApprovalCallback | None = None,
+) -> str:
     """Ask Friday to work on a task file and return its report.
 
-    Friday runs with read-only tools: it reads the task and the repository,
-    then reports a plan, findings and open questions. It does not change files.
-    Authentication uses the existing Claude Code login (claude.ai subscription).
+    By default Friday is read-only: it reads the task and the repository,
+    then reports a plan, findings and open questions. With ``allow_write``
+    it may also create or edit files inside WRITABLE_DIRS, and only after
+    each change is approved. Authentication uses the existing Claude Code
+    login (claude.ai subscription).
 
     Args:
         task_path: Path to a Markdown task file.
+        allow_write: Enable Write and Edit, guarded by path checks and approval.
+        approve: Approval function for writes; defaults to a terminal prompt.
 
     Returns:
         Friday's final report as text.
@@ -86,4 +228,12 @@ def run_friday(task_path: str) -> str:
         f"Read the task file at {path} and work on it. "
         "Report what you found, your proposed plan, and any questions."
     )
-    return asyncio.run(_run(prompt))
+    if allow_write:
+        allowed = ", ".join(f"{name}/" for name in WRITABLE_DIRS)
+        prompt += (
+            f" You may create or edit files only inside {allowed} of the repository."
+            " Each change needs the user's approval; if a change is rejected,"
+            " do not retry it and mention it in your report."
+        )
+    options = _build_options(allow_write, approve or ask_in_terminal)
+    return asyncio.run(_run(prompt, options))
