@@ -21,11 +21,25 @@ def _feed_input(monkeypatch: pytest.MonkeyPatch, *values: str) -> None:
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
 
 
+def _mock_run_friday(
+    monkeypatch: pytest.MonkeyPatch, report: str = "Mocked report"
+) -> list[str]:
+    """Replace agent.run_friday with a fake and return the list of received paths."""
+    calls: list[str] = []
+
+    def fake_run_friday(task_path: str) -> str:
+        calls.append(task_path)
+        return report
+
+    monkeypatch.setattr("jarvis.agent.run_friday", fake_run_friday)
+    return calls
+
+
 def test_show_menu_prints_all_options(capsys: pytest.CaptureFixture[str]) -> None:
     show_menu()
     output = capsys.readouterr().out
     for label in ["1. Dodaj notatkę", "2. Pokaż notatki", "3. Dodaj zadanie",
-                  "4. Pokaż zadania", "5. Wyjście"]:
+                  "4. Pokaż zadania", "5. Uruchom Fridaya na zadaniu", "6. Wyjście"]:
         assert label in output
 
 
@@ -37,7 +51,7 @@ def test_get_choice_returns_stripped_input(monkeypatch: pytest.MonkeyPatch) -> N
 def test_run_invalid_choice_then_exit(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _feed_input(monkeypatch, "9", "5")
+    _feed_input(monkeypatch, "9", "6")
     run()
     assert "Invalid choice" in capsys.readouterr().out
 
@@ -45,7 +59,7 @@ def test_run_invalid_choice_then_exit(
 def test_add_note_saves_note(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _feed_input(monkeypatch, "1", "Idea", "Zażółć gęślą jaźń", "5")
+    _feed_input(monkeypatch, "1", "Idea", "Zażółć gęślą jaźń", "6")
     run()
     assert load_note("Idea") == "Zażółć gęślą jaźń"
     assert "Note saved:" in capsys.readouterr().out
@@ -56,7 +70,7 @@ def test_show_notes_lists_titles(
 ) -> None:
     save_note("b", "2")
     save_note("a", "1")
-    _feed_input(monkeypatch, "2", "5")
+    _feed_input(monkeypatch, "2", "6")
     run()
     output = capsys.readouterr().out
     assert "- a\n- b" in output
@@ -65,7 +79,7 @@ def test_show_notes_lists_titles(
 def test_show_notes_empty(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _feed_input(monkeypatch, "2", "5")
+    _feed_input(monkeypatch, "2", "6")
     run()
     assert "No notes yet." in capsys.readouterr().out
 
@@ -73,7 +87,7 @@ def test_show_notes_empty(
 def test_add_task_creates_task(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _feed_input(monkeypatch, "3", "setup", "Install dependencies", "5")
+    _feed_input(monkeypatch, "3", "setup", "Install dependencies", "6")
     run()
     assert load_task("setup") == "# setup\n\nInstall dependencies"
     assert "Task created:" in capsys.readouterr().out
@@ -83,7 +97,7 @@ def test_show_tasks_lists_titles(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     create_task("deploy", "x")
-    _feed_input(monkeypatch, "4", "5")
+    _feed_input(monkeypatch, "4", "6")
     run()
     assert "- deploy" in capsys.readouterr().out
 
@@ -91,7 +105,7 @@ def test_show_tasks_lists_titles(
 def test_show_tasks_empty(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _feed_input(monkeypatch, "4", "5")
+    _feed_input(monkeypatch, "4", "6")
     run()
     assert "No tasks yet." in capsys.readouterr().out
 
@@ -99,7 +113,7 @@ def test_show_tasks_empty(
 def test_invalid_title_shows_error_and_continues(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _feed_input(monkeypatch, "1", "../evil", "x", "5")
+    _feed_input(monkeypatch, "1", "../evil", "x", "6")
     run()
     assert "Error: Invalid note title" in capsys.readouterr().out
 
@@ -111,6 +125,55 @@ def test_file_not_found_shows_error_and_continues(
         raise FileNotFoundError(2, "No such file", "notes")
 
     monkeypatch.setattr("jarvis.notes.list_notes", _raise)
-    _feed_input(monkeypatch, "2", "5")
+    _feed_input(monkeypatch, "2", "6")
     run()
     assert "Error: file not found (notes)" in capsys.readouterr().out
+
+
+def test_run_friday_option_calls_agent_with_task_path(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    create_task("alpha", "a")
+    create_task("beta", "b")
+    calls = _mock_run_friday(monkeypatch, report="Plan from Friday")
+    _feed_input(monkeypatch, "5", "2", "6")
+    run()
+    assert calls == [str(Path("tasks") / "beta.md")]
+    assert "Plan from Friday" in capsys.readouterr().out
+
+
+def test_run_friday_option_without_tasks(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls = _mock_run_friday(monkeypatch)
+    _feed_input(monkeypatch, "5", "6")
+    run()
+    assert calls == []
+    assert "No tasks yet." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("answer", ["0", "3", "abc", ""])
+def test_run_friday_option_invalid_number(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answer: str
+) -> None:
+    create_task("alpha", "a")
+    create_task("beta", "b")
+    calls = _mock_run_friday(monkeypatch)
+    _feed_input(monkeypatch, "5", answer, "6")
+    run()
+    assert calls == []
+    assert "Invalid task number" in capsys.readouterr().out
+
+
+def test_run_friday_option_handles_agent_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    create_task("alpha", "a")
+
+    def failing_run_friday(task_path: str) -> str:
+        raise RuntimeError("session failed")
+
+    monkeypatch.setattr("jarvis.agent.run_friday", failing_run_friday)
+    _feed_input(monkeypatch, "5", "1", "6")
+    run()
+    assert "Error: Friday failed (session failed)" in capsys.readouterr().out

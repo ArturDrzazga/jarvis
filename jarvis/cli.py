@@ -1,18 +1,21 @@
 """Basic terminal menu for Jarvis."""
 
 from collections.abc import Callable
+from pathlib import Path
 
-from jarvis import notes, tasks
+from jarvis import agent, notes, tasks
 
 MENU_OPTIONS: dict[str, str] = {
     "1": "Dodaj notatkę",
     "2": "Pokaż notatki",
     "3": "Dodaj zadanie",
     "4": "Pokaż zadania",
-    "5": "Wyjście",
+    "5": "Uruchom Fridaya na zadaniu",
+    "6": "Wyjście",
 }
 
-EXIT_CHOICE = "5"
+EXIT_CHOICE = "6"
+TASKS_FOLDER = "tasks"
 
 
 def show_menu() -> None:
@@ -66,11 +69,56 @@ def show_tasks() -> None:
     _print_titles(tasks.list_tasks(), "No tasks yet.")
 
 
+def _select_task(titles: list[str]) -> str | None:
+    """Show numbered task titles and ask the user to pick one.
+
+    Args:
+        titles: Task titles to choose from; must not be empty.
+
+    Returns:
+        The selected title, or None if the input is not a valid task number.
+    """
+    for number, title in enumerate(titles, start=1):
+        print(f"{number}. {title}")
+    answer = input("Task number: ").strip()
+    if not answer.isdigit() or not 1 <= int(answer) <= len(titles):
+        print("Invalid task number")
+        return None
+    return titles[int(answer) - 1]
+
+
+def run_friday_on_task() -> None:
+    """Let the user pick a task and print Friday's report on it.
+
+    Friday runs read-only and authenticates with the claude.ai login,
+    as configured in jarvis.agent.
+    """
+    titles = tasks.list_tasks(TASKS_FOLDER)
+    if not titles:
+        print("No tasks yet.")
+        return
+    title = _select_task(titles)
+    if title is None:
+        return
+    task_path = str(Path(TASKS_FOLDER) / f"{title}{notes.NOTE_EXTENSION}")
+    print(f"Friday is working on: {title} ...")
+    try:
+        report = agent.run_friday(task_path)
+    # Any failure inside the SDK session must not crash the menu loop.
+    except Exception as error:  # noqa: BLE001
+        print(f"Error: Friday failed ({error})")
+        return
+    print()
+    print("=== Friday's report ===")
+    print(report)
+
+
 ACTIONS: dict[str, Callable[[], None]] = {
     "1": add_note,
     "2": show_notes,
     "3": add_task,
     "4": show_tasks,
+    "5": run_friday_on_task,
 }
 
 
