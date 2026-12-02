@@ -8,6 +8,13 @@ from jarvis import main as main_module
 class FakeSession:
     """Stand-in for SessionMemory that fails if a day summary is requested."""
 
+    def __init__(self) -> None:
+        self.checked = False
+
+    def is_enabled(self) -> bool:
+        self.checked = True
+        return True
+
     def write_day_summary(self) -> None:
         raise AssertionError("main() must not write the day summary")
 
@@ -32,6 +39,7 @@ def test_main_passes_session_to_cli(
     monkeypatch.setattr(main_module.cli, "run", received.append)
     main_module.main()
     assert received == [session]
+    assert session.checked
 
 
 def test_main_handles_ctrl_c_without_summary_or_cleanup(

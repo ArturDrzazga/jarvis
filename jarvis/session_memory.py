@@ -1,4 +1,4 @@
-"""Daily notes for Jarvis: one Markdown file per day, written as events happen."""
+"""Daily notes for Jarvis: one Markdown file per day in the Obsidian vault."""
 
 import asyncio
 import re
@@ -10,9 +10,9 @@ from typing import Any
 
 from claude_agent_sdk import ClaudeAgentOptions
 
+from jarvis import obsidian
 from jarvis.agent import ensure_subscription_auth, final_result
 
-NOTES_FOLDER = "notes"
 LOG_HEADING = "## Przebieg"
 SUMMARY_HEADING = "## Podsumowanie dnia"
 EMPTY_ITEM = "(brak)"
@@ -68,9 +68,9 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def daily_note_path(day: date, folder: str = NOTES_FOLDER) -> Path:
+def daily_note_path(day: date, folder: Path) -> Path:
     """Return the path of the daily note for a given day: <folder>/YYYY-MM-DD.md."""
-    return Path(folder) / f"{day.isoformat()}.md"
+    return folder / f"{day.isoformat()}.md"
 
 
 def _split_note(content: str) -> tuple[str, str]:
@@ -156,44 +156,68 @@ def mechanical_summary(log_text: str) -> SummaryData:
 
 
 class SessionMemory:
-    """Records one Jarvis run into the daily note, notes/YYYY-MM-DD.md.
+    """Records one Jarvis run into the daily note, <vault>/Jarvis/Dziennik/YYYY-MM-DD.md.
 
     All runs of the same day share one file: the first entry of the day creates
-    it, later entries (also from later runs) are appended to its log. Entries
-    are written immediately, so nothing is lost if Jarvis stops unexpectedly.
-    A run without entries leaves no file. The day summary is written only on
-    request (write_day_summary, used by /end-day). Write errors are reported
-    as warnings and never stop Jarvis.
+    it (and the Jarvis/Dziennik/ folder), later entries (also from later runs)
+    are appended to its log. Entries are written immediately, so nothing is
+    lost if Jarvis stops unexpectedly. A run without entries leaves no file.
+    The day summary is written only on request (write_day_summary, used by
+    /end-day).
+
+    Without OBSIDIAN_VAULT_PATH the daily note is disabled: a message is shown
+    once per run and entries are not saved, so the diary always stays in one
+    place. Write errors are reported as warnings and never stop Jarvis.
     """
 
     def __init__(
         self,
-        folder: str = NOTES_FOLDER,
+        folder: Path | str | None = None,
         now: Callable[[], datetime] = datetime.now,
         summarizer: Summarizer | None = None,
     ) -> None:
         """Start recording.
 
         Args:
-            folder: Directory for daily notes; created on the first entry.
+            folder: Directory for daily notes; by default <vault>/Jarvis/Dziennik,
+                resolved from OBSIDIAN_VAULT_PATH. Created on the first entry.
             now: Clock function, replaceable in tests.
             summarizer: Function turning a day's log into summary lists;
                 defaults to summarize_with_agent.
         """
-        self.folder = folder
+        self._folder: Path | None = Path(folder) if folder is not None else None
+        self._folder_checked = folder is not None
         self._now = now
         self._summarizer = summarizer or summarize_with_agent
         self.entries: list[SessionEntry] = []
         self.path: Path | None = None
+
+    def diary_folder(self) -> Path | None:
+        """Return the folder for daily notes, or None if the daily note is disabled.
+
+        The vault is looked up once per run; if OBSIDIAN_VAULT_PATH is missing
+        or invalid, a message is printed once and the daily note stays off.
+        """
+        if not self._folder_checked:
+            self._folder_checked = True
+            try:
+                self._folder = obsidian.get_vault_path() / obsidian.DIARY_FOLDER
+            except obsidian.VaultConfigError as error:
+                print(f"Daily note disabled: {error}; this run is not recorded.")
+        return self._folder
+
+    def is_enabled(self) -> bool:
+        """Return True if entries of this run are saved to a daily note."""
+        return self.diary_folder() is not None
 
     @staticmethod
     def _header(day: date) -> str:
         """Return the opening part of a new daily note."""
         return f"# Dziennik — {day.isoformat()}\n\n{LOG_HEADING}\n\n"
 
-    def _write_entry(self, entry: SessionEntry) -> None:
+    def _write_entry(self, entry: SessionEntry, folder: Path) -> None:
         """Write one entry to its day's note, keeping it above the summary section."""
-        path = daily_note_path(entry.time.date(), self.folder)
+        path = daily_note_path(entry.time.date(), folder)
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(self._header(entry.time.date()), encoding="utf-8")
@@ -205,7 +229,7 @@ class SessionMemory:
         path.write_text(log_part + summary_part, encoding="utf-8")
 
     def log(self, kind: str, text: str, details: str | None = None) -> None:
-        """Record an event in today's note.
+        """Record an event in today's note (kept only in memory if the note is disabled).
 
         Args:
             kind: Short label, e.g. "zadanie", "research", "decyzja", "Friday".
@@ -214,8 +238,11 @@ class SessionMemory:
         """
         entry = SessionEntry(self._now(), kind, _one_line(text), details)
         self.entries.append(entry)
+        folder = self.diary_folder()
+        if folder is None:
+            return
         try:
-            self._write_entry(entry)
+            self._write_entry(entry, folder)
         except OSError as error:
             print(f"Warning: could not write daily note ({error})")
 
@@ -230,9 +257,10 @@ class SessionMemory:
             lines += [f"- {item}" for item in items]
         return "\n".join(lines) + "\n"
 
-    def today_note_path(self) -> Path:
-        """Return the path of today's daily note (it may not exist yet)."""
-        return daily_note_path(self._now().date(), self.folder)
+    def today_note_path(self) -> Path | None:
+        """Return the path of today's daily note (it may not exist yet), or None if disabled."""
+        folder = self.diary_folder()
+        return daily_note_path(self._now().date(), folder) if folder is not None else None
 
     def write_day_summary(self, day: date | None = None) -> Path | None:
         """Create or replace the "## Podsumowanie dnia" section of a daily note.
@@ -247,10 +275,13 @@ class SessionMemory:
             day: Day to summarize; defaults to today.
 
         Returns:
-            Path to the daily note, or None if there was nothing to summarize
-            or the note could not be read or written.
+            Path to the daily note, or None if the daily note is disabled, there
+            was nothing to summarize, or the note could not be read or written.
         """
-        path = daily_note_path(day, self.folder) if day else self.today_note_path()
+        folder = self.diary_folder()
+        if folder is None:
+            return None
+        path = daily_note_path(day or self._now().date(), folder)
         if not path.exists():
             return None
         try:

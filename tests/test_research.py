@@ -317,7 +317,7 @@ def test_research_option_unusable_file_name_keeps_digest(
 
 def test_research_option_logs_digest_to_session(monkeypatch: pytest.MonkeyPatch) -> None:
     _mock_run_research(monkeypatch)
-    session = SessionMemory(summarizer=lambda _log: {})
+    session = SessionMemory(folder=Path("vault") / "Jarvis" / "Dziennik", summarizer=lambda _log: {})
     _feed_input(monkeypatch, "8", QUERY, "rozwiń", "2", "", "9")
     run(session)
     assert session.path is not None

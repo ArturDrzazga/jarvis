@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from claude_agent_sdk import ResultMessage
 
-from jarvis import agent, session_memory
+from jarvis import agent, obsidian, session_memory
 from jarvis.session_memory import SessionMemory, mechanical_summary, summarize_with_agent
 
 SUMMARY = {
@@ -17,13 +17,15 @@ SUMMARY = {
     "open_questions": [],
     "next_steps": ["Agent mailowy"],
 }
-NOTE = Path("notes") / "2026-12-02.md"
+DIARY = Path("vault") / "Jarvis" / "Dziennik"
+NOTE = DIARY / "2026-12-02.md"
 
 
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Work in a temporary directory without API credentials."""
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv(obsidian.VAULT_ENV_VARIABLE, raising=False)
     for name in agent.API_KEY_VARIABLES:
         monkeypatch.delenv(name, raising=False)
 
@@ -44,7 +46,7 @@ def _clock(*moments: str) -> Callable[[], datetime]:
 
 
 def _session(
-    *moments: str, summarizer: Any = None, folder: str = "notes"
+    *moments: str, summarizer: Any = None, folder: Path | str = DIARY
 ) -> SessionMemory:
     """Create a session with a fake clock and summarizer."""
     return SessionMemory(
@@ -66,7 +68,7 @@ def test_run_without_entries_leaves_no_file() -> None:
     session = _session()
     assert session.write_day_summary() is None
     assert session.path is None
-    assert not Path("notes").exists()
+    assert not DIARY.exists()
 
 
 def test_first_entry_creates_daily_note_with_header() -> None:
@@ -112,7 +114,7 @@ def test_entries_after_midnight_go_to_the_next_day() -> None:
     session.log("zadanie", "po północy")
     assert "wieczorem" in _text()
     assert "po północy" not in _text()
-    next_day = Path("notes") / "2026-12-03.md"
+    next_day = DIARY / "2026-12-03.md"
     assert session.path == next_day
     assert _text(next_day).startswith("# Dziennik — 2026-12-03\n")
     assert "- [00:01] [zadanie] po północy" in _text(next_day)
@@ -179,14 +181,14 @@ def test_day_summary_works_in_a_run_without_own_entries() -> None:
 
 def test_day_summary_without_a_note_writes_nothing() -> None:
     assert _session().write_day_summary() is None
-    assert not Path("notes").exists()
+    assert not DIARY.exists()
 
 
 def test_day_summary_for_a_given_day() -> None:
     session = _session("2026-12-01 10:00", "2026-12-02 09:00")
     session.log("zadanie", "wczoraj")
     session.write_day_summary(datetime(2026, 12, 1).date())
-    assert "## Podsumowanie dnia" in _text(Path("notes") / "2026-12-01.md")
+    assert "## Podsumowanie dnia" in _text(DIARY / "2026-12-01.md")
 
 
 def test_failed_summarizer_falls_back_to_entry_list() -> None:
@@ -272,3 +274,43 @@ def test_summarize_with_agent_rejects_api_key(monkeypatch: pytest.MonkeyPatch) -
     with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY"):
         summarize_with_agent("log")
     assert calls == []
+
+
+# --- location in the Obsidian vault -------------------------------------------------
+
+
+def test_default_folder_is_jarvis_dziennik_in_the_vault(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    vault = tmp_path / "my-vault"
+    vault.mkdir()
+    monkeypatch.setenv(obsidian.VAULT_ENV_VARIABLE, str(vault))
+    session = SessionMemory(now=_clock("14:31"), summarizer=lambda _log: SUMMARY)
+    session.log("zadanie", "x")
+    assert session.path == vault / "Jarvis" / "Dziennik" / "2026-12-02.md"
+    assert session.write_day_summary() == session.path
+    assert "## Podsumowanie dnia" in _text(session.path)
+
+
+def test_without_vault_the_daily_note_is_disabled(capsys: pytest.CaptureFixture[str]) -> None:
+    session = SessionMemory(now=_clock("14:31"), summarizer=lambda _log: SUMMARY)
+    assert session.is_enabled() is False
+    session.log("zadanie", "a")
+    session.log("zadanie", "b")
+    output = capsys.readouterr().out
+    assert output.count("Daily note disabled: OBSIDIAN_VAULT_PATH is not set; this run is not recorded.") == 1
+    assert session.path is None
+    assert session.today_note_path() is None
+    assert session.write_day_summary() is None
+    assert [entry.text for entry in session.entries] == ["a", "b"]
+    assert not Path("notes").exists()
+
+
+def test_vault_path_that_does_not_exist_disables_the_daily_note(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv(obsidian.VAULT_ENV_VARIABLE, str(tmp_path / "missing"))
+    session = SessionMemory(now=_clock("14:31"))
+    session.log("zadanie", "x")
+    assert "Daily note disabled: Obsidian vault not found" in capsys.readouterr().out
+    assert not (tmp_path / "missing").exists()

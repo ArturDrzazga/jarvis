@@ -14,17 +14,18 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from jarvis import obsidian
-from jarvis.session_memory import NOTES_FOLDER
 
 RETENTION_ENV_VARIABLE = "RETENTION_DAYS"
 DEFAULT_RETENTION_DAYS = 30
+NOTES_FOLDER = "notes"
 _DATE = r"(?P<date>\d{4}-\d{2}-\d{2})"
 _SUFFIX = r"(?: \(\d+\))?"
+# Only the old per-session notes stay in notes/; daily notes live in the vault.
 NOTES_PATTERNS = (
-    re.compile(rf"{_DATE}\.md"),
     re.compile(rf"session-{_DATE}-\d{{4}}{_SUFFIX}\.md"),
 )
 VAULT_PATTERNS: tuple[tuple[Path, re.Pattern[str]], ...] = (
+    (obsidian.DIARY_FOLDER, re.compile(rf"{_DATE}\.md")),
     (
         obsidian.FRIDAY_FOLDER,
         re.compile(rf"{re.escape(obsidian.REPORT_TITLE_PREFIX)}.+ {_DATE}{_SUFFIX}\.md"),
@@ -101,14 +102,15 @@ def _old_files(folder: Path, patterns: tuple[re.Pattern[str], ...], cutoff: date
 def find_old_files(today: date, days: int, notes_folder: str = NOTES_FOLDER) -> RetentionScan:
     """Find Jarvis files older than the retention period.
 
-    Scans the daily notes and old session notes in notes_folder, and Friday and
-    research reports in the Obsidian vault. A file is old when the date in its
-    name is more than ``days`` days before today; today's files are never old.
+    Scans old session notes (session-*.md) in notes_folder, and in the Obsidian
+    vault the daily notes (Jarvis/Dziennik/YYYY-MM-DD.md) and Friday and
+    research reports. A file is old when the date in its name is more than
+    ``days`` days before today; today's files are never old.
 
     Args:
         today: The current date.
         days: Retention period in days (at least 1).
-        notes_folder: Folder with daily notes.
+        notes_folder: Folder with old session notes.
 
     Returns:
         The old files and, if the vault is not configured, why it was skipped.

@@ -7,6 +7,7 @@ from pathlib import Path
 VAULT_ENV_VARIABLE = "OBSIDIAN_VAULT_PATH"
 FRIDAY_FOLDER = Path("Jarvis") / "Friday"
 RESEARCH_FOLDER = Path("Jarvis") / "Research"
+DIARY_FOLDER = Path("Jarvis") / "Dziennik"
 REPORT_TITLE_PREFIX = "Raport Fridaya - "
 RESEARCH_TITLE_PREFIX = "Research - "
 MARKDOWN_EXTENSION = ".md"

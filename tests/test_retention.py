@@ -60,25 +60,36 @@ def test_retention_days_invalid_value_falls_back_to_30(
 # --- finding old files ------------------------------------------------------------
 
 
-def test_finds_daily_and_session_notes_older_than_retention() -> None:
+def test_finds_old_session_notes_in_notes_folder() -> None:
     old = _touch(
-        Path("notes/2026-10-01.md"),
         Path("notes/session-2026-10-15-0930.md"),
         Path("notes/session-2026-10-15-0930 (2).md"),
     )
-    _touch(Path("notes/2026-11-20.md"))
-    scan = find_old_files(TODAY, 30)
-    assert scan.files == [Path("notes/2026-10-01.md"), *sorted(old[1:], key=str)]
+    _touch(Path("notes/session-2026-11-20-0800.md"))
+    assert find_old_files(TODAY, 30).files == sorted(old, key=str)
 
 
-def test_keeps_files_from_today_and_within_retention() -> None:
+def test_daily_notes_in_notes_folder_are_no_longer_jarvis_files() -> None:
+    _touch(Path("notes/2026-10-01.md"))
+    assert find_old_files(TODAY, 30).files == []
+
+
+def test_finds_old_daily_notes_in_the_vault_diary(vault: Path) -> None:
+    diary = vault / "Jarvis" / "Dziennik"
+    old = _touch(diary / "2026-10-01.md", diary / "2026-09-30.md")
+    _touch(diary / "2026-11-20.md", diary / "Moje przemyślenia.md", diary / "2026-10-01 spotkanie.md")
+    assert sorted(find_old_files(TODAY, 30).files) == sorted(old)
+
+
+def test_keeps_files_from_today_and_within_retention(vault: Path) -> None:
+    diary = vault / "Jarvis" / "Dziennik"
     _touch(
-        Path("notes/2026-12-02.md"),  # today
-        Path("notes/2026-11-02.md"),  # exactly 30 days old
+        diary / "2026-12-02.md",  # today
+        diary / "2026-11-02.md",  # exactly 30 days old
         Path("notes/session-2026-12-02-0800.md"),
     )
     assert find_old_files(TODAY, 30).files == []
-    assert find_old_files(TODAY, 1).files == [Path("notes/2026-11-02.md")]
+    assert find_old_files(TODAY, 1).files == [diary / "2026-11-02.md"]
 
 
 def test_never_touches_manual_notes_or_files_without_a_date_pattern() -> None:
@@ -112,9 +123,9 @@ def test_finds_old_obsidian_reports_only(vault: Path) -> None:
 
 
 def test_without_vault_skips_obsidian_but_still_checks_notes() -> None:
-    _touch(Path("notes/2026-10-01.md"))
+    _touch(Path("notes/session-2026-10-01-0900.md"))
     scan = find_old_files(TODAY, 30)
-    assert scan.files == [Path("notes/2026-10-01.md")]
+    assert scan.files == [Path("notes/session-2026-10-01-0900.md")]
     assert scan.vault_skipped == "OBSIDIAN_VAULT_PATH is not set"
 
 

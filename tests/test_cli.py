@@ -615,15 +615,19 @@ def _mock_research(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return calls
 
 
+# Daily notes in these tests go to a vault-like folder in the temporary directory.
+DIARY = Path("vault") / "Jarvis" / "Dziennik"
+
+
 def _session(summary: dict[str, list[str]] | None = None) -> SessionMemory:
-    """Create a session writing to ./notes with a fake summarizer (no agent call)."""
+    """Create a session writing to DIARY with a fake summarizer (no agent call)."""
     data = summary or {"agreed": ["A"], "done": ["B"], "open_questions": [], "next_steps": ["C"]}
-    return SessionMemory(summarizer=lambda _log: data)
+    return SessionMemory(folder=DIARY, summarizer=lambda _log: data)
 
 
 def _session_text() -> str:
-    """Return the content of the only daily note in ./notes."""
-    files = list(Path("notes").glob("????-??-??.md"))
+    """Return the content of the only daily note in DIARY."""
+    files = list(DIARY.glob("????-??-??.md"))
     assert len(files) == 1
     return files[0].read_text(encoding="utf-8")
 
@@ -743,7 +747,7 @@ def test_session_records_friday_approvals_blocks_and_automatic_writes(
 def test_session_without_events_leaves_no_file(monkeypatch: pytest.MonkeyPatch) -> None:
     _feed_input(monkeypatch, "4", "7", "exit", "9")
     run(_session())
-    assert not Path("notes").exists()
+    assert not DIARY.exists()
 
 
 def test_run_without_session_writes_no_session_file(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -759,9 +763,9 @@ TODAY = date(2026, 12, 2)
 
 
 def _old_daily_notes(*days: str) -> list[Path]:
-    """Create daily notes for the given dates in ./notes."""
+    """Create old per-session notes (notes/session-<day>-0900.md) for the given dates."""
     Path("notes").mkdir(exist_ok=True)
-    paths = [Path("notes") / f"{day}.md" for day in days]
+    paths = [Path("notes") / f"session-{day}-0900.md" for day in days]
     for path in paths:
         path.write_text("old", encoding="utf-8")
     return paths
@@ -772,14 +776,14 @@ def test_cleanup_deletes_old_files_after_yes_and_logs_it(
 ) -> None:
     old = _old_daily_notes("2026-10-01", "2026-10-02")
     kept = _old_daily_notes("2026-11-20")[0]
-    session = SessionMemory(now=lambda: datetime(2026, 12, 2, 9, 0), summarizer=lambda _log: {})
+    session = SessionMemory(folder=DIARY, now=lambda: datetime(2026, 12, 2, 9, 0), summarizer=lambda _log: {})
     _feed_input(monkeypatch, "t")
     offer_cleanup(session, today=TODAY)
     output = capsys.readouterr().out
     assert "Znaleziono 2 plików starszych niż 30 dni:" in output
     assert not any(path.exists() for path in old)
     assert kept.exists()
-    text = (Path("notes") / "2026-12-02.md").read_text(encoding="utf-8")
+    text = (DIARY / "2026-12-02.md").read_text(encoding="utf-8")
     assert "[decyzja] Usunięcie 2 plików starszych niż 30 dni: tak" in text
     assert "[retencja] Usunięto 2 plików starszych niż 30 dni." in text
 
@@ -788,12 +792,12 @@ def test_cleanup_keeps_files_after_no_and_logs_decision(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     old = _old_daily_notes("2026-10-01")
-    session = SessionMemory(now=lambda: datetime(2026, 12, 2, 9, 0), summarizer=lambda _log: {})
+    session = SessionMemory(folder=DIARY, now=lambda: datetime(2026, 12, 2, 9, 0), summarizer=lambda _log: {})
     _feed_input(monkeypatch, "n")
     offer_cleanup(session, today=TODAY)
     assert old[0].exists()
     assert "Nothing deleted." in capsys.readouterr().out
-    text = (Path("notes") / "2026-12-02.md").read_text(encoding="utf-8")
+    text = (DIARY / "2026-12-02.md").read_text(encoding="utf-8")
     assert "[decyzja] Usunięcie 1 plików starszych niż 30 dni: nie" in text
     assert "[retencja]" not in text
 
@@ -802,18 +806,18 @@ def test_cleanup_without_old_files_asks_nothing_and_writes_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _old_daily_notes("2026-11-30")
-    session = SessionMemory(summarizer=lambda _log: {})
+    session = SessionMemory(folder=DIARY, summarizer=lambda _log: {})
     _feed_input(monkeypatch)  # any input() call would raise StopIteration
     offer_cleanup(session, today=TODAY)
     assert session.entries == []
-    assert not (Path("notes") / "2026-12-02.md").exists()
+    assert not (DIARY / "2026-12-02.md").exists()
 
 
 def test_cleanup_without_vault_checks_notes_and_shows_message(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     old = _old_daily_notes("2026-10-01")
-    session = SessionMemory(now=lambda: datetime(2026, 12, 2, 9, 0), summarizer=lambda _log: {})
+    session = SessionMemory(folder=DIARY, now=lambda: datetime(2026, 12, 2, 9, 0), summarizer=lambda _log: {})
     _feed_input(monkeypatch, "t")
     offer_cleanup(session, today=TODAY)
     output = capsys.readouterr().out
@@ -825,14 +829,14 @@ def test_cleanup_reports_files_that_could_not_be_deleted(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _old_daily_notes("2026-10-01")
-    session = SessionMemory(now=lambda: datetime(2026, 12, 2, 9, 0), summarizer=lambda _log: {})
+    session = SessionMemory(folder=DIARY, now=lambda: datetime(2026, 12, 2, 9, 0), summarizer=lambda _log: {})
     monkeypatch.setattr(
         "jarvis.retention.delete_files", lambda files: (0, [f"{files[0]}: access denied"])
     )
     _feed_input(monkeypatch, "t")
     offer_cleanup(session, today=TODAY)
     assert "Error: could not delete" in capsys.readouterr().out
-    text = (Path("notes") / "2026-12-02.md").read_text(encoding="utf-8")
+    text = (DIARY / "2026-12-02.md").read_text(encoding="utf-8")
     assert "[retencja] Nie udało się usunąć 1 z 1 plików." in text
 
 
@@ -846,7 +850,7 @@ def _clocked_session(*moments: str, summarizer: Any = None) -> SessionMemory:
     def now() -> datetime:
         return values.pop(0) if len(values) > 1 else values[0]
 
-    return SessionMemory(now=now, summarizer=summarizer or (lambda _log: {}))
+    return SessionMemory(folder=DIARY, now=now, summarizer=summarizer or (lambda _log: {}))
 
 
 @pytest.fixture
@@ -868,7 +872,7 @@ def test_retention_runs_at_the_end_of_the_session(
     _feed_input(monkeypatch, "4", "9", "t")
     run(_clocked_session("17:00"))
     assert not old.exists()
-    text = (Path("notes") / "2026-12-02.md").read_text(encoding="utf-8")
+    text = (DIARY / "2026-12-02.md").read_text(encoding="utf-8")
     assert "[retencja] Usunięto 1 plików starszych niż 30 dni." in text
 
 
@@ -900,7 +904,7 @@ def test_retention_does_not_write_a_day_summary(
     session = _clocked_session("17:00", summarizer=lambda log: summaries.append(log) or {})
     _feed_input(monkeypatch, "3", "setup", "x", "9", "n")
     run(session)
-    text = (Path("notes") / "2026-12-02.md").read_text(encoding="utf-8")
+    text = (DIARY / "2026-12-02.md").read_text(encoding="utf-8")
     assert "[decyzja] Usunięcie 1 plików starszych niż 30 dni: nie" in text
     assert "## Podsumowanie dnia" not in text
     assert summaries == []
@@ -920,7 +924,7 @@ def test_end_day_in_menu_creates_and_replaces_day_summary(monkeypatch: pytest.Mo
     session = _clocked_session("09:00", "09:01", "09:02", summarizer=lambda _log: summary)
     _feed_input(monkeypatch, "3", "setup", "x", "/end-day", "/END-DAY", "9")
     run(session)
-    text = (Path("notes") / "2026-12-02.md").read_text(encoding="utf-8")
+    text = (DIARY / "2026-12-02.md").read_text(encoding="utf-8")
     assert text.count("## Podsumowanie dnia") == 1
     assert "### Co ustaliliśmy\n\n- A" in text
     assert text.count("[dzień] Zamknięcie dnia (/end-day)") == 2
@@ -954,7 +958,7 @@ def test_end_day_without_entries_today(
     _feed_input(monkeypatch, "/end-day", "9")
     run(_session())
     assert "No entries today — nothing to summarize." in capsys.readouterr().out
-    assert not Path("notes").exists()
+    assert not DIARY.exists()
 
 
 def test_end_day_without_session(
@@ -968,3 +972,38 @@ def test_end_day_without_session(
 def test_menu_shows_end_day_command(capsys: pytest.CaptureFixture[str]) -> None:
     show_menu()
     assert "/end-day = zamknięcie dnia" in capsys.readouterr().out
+
+
+# --- daily note in the Obsidian vault ------------------------------------------------
+
+
+def test_daily_note_is_written_to_the_vault_diary_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    vault = tmp_path / "my-vault"
+    vault.mkdir()
+    monkeypatch.setenv(obsidian.VAULT_ENV_VARIABLE, str(vault))
+    _feed_input(monkeypatch, "3", "setup", "x", "/end-day", "9")
+    summary = {"agreed": ["A"], "done": [], "open_questions": [], "next_steps": []}
+    run(SessionMemory(summarizer=lambda _log: summary))
+    notes = list((vault / "Jarvis" / "Dziennik").glob("????-??-??.md"))
+    assert len(notes) == 1
+    text = notes[0].read_text(encoding="utf-8")
+    assert "[zadanie] Utworzono zadanie „setup” ręcznie" in text
+    assert "## Podsumowanie dnia" in text
+    assert not Path("notes").exists()
+
+
+def test_without_vault_daily_note_is_disabled_and_end_day_says_so(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session = SessionMemory(summarizer=lambda _log: {})
+    _feed_input(monkeypatch, "3", "setup", "x", "/end-day", "9")
+    run(session)
+    output = capsys.readouterr().out
+    assert output.count("Daily note disabled: OBSIDIAN_VAULT_PATH is not set") == 1
+    assert "Daily note not available" in output
+    assert session.path is None
+    assert len(session.entries) == 1  # kept in memory only
+    assert not DIARY.exists()
+    assert not Path("notes").exists()

@@ -470,11 +470,16 @@ def end_day() -> None:
 
     The summary covers all entries of the day (every Jarvis run), replaces any
     earlier summary and is written only here, never automatically on exit.
+    Without OBSIDIAN_VAULT_PATH the daily note is not available.
     """
     if _session is None:
         print("Error: no daily note in this run")
         return
-    if not _session.today_note_path().exists():
+    note = _session.today_note_path()
+    if note is None:
+        print("Daily note not available: OBSIDIAN_VAULT_PATH is not set or the vault is missing.")
+        return
+    if not note.exists():
         print("No entries today — nothing to summarize.")
         return
     _log("dzień", f"Zamknięcie dnia ({END_DAY_COMMAND})")
