@@ -27,6 +27,7 @@ Budowa Jarvisa (osobisty asystent AI, główny koordynator) oraz Fridaya (agent 
 
 ## Status na 2026-12-02
 
+- Integracja Jarvis ↔ Friday działa end-to-end
 - Dodano test run_friday z mockiem query() (bez faktycznego wywołania SDK)
 - Dodano opcję menu 5 "Uruchom Fridaya na zadaniu" (Wyjście przeniesione na 6)
   - wybór zadania z tasks/ po numerze, raport Fridaya wypisywany w terminalu
@@ -46,9 +47,9 @@ Budowa Jarvisa (osobisty asystent AI, główny koordynator) oraz Fridaya (agent 
   - Bash i inne narzędzia niedostępne
   - opcja 5 pyta "Pozwolić Fridayowi na zapis plików? (t/n)"; tylko wyraźne "t" włącza zapis
 - Testy przechodzą (83)
+- Test end-to-end z zapisem przeszedł pomyślnie
 
 ## Następne kroki
-- Ręczna próba opcji 5 z prawdziwym Fridayem: tryb tylko do odczytu oraz tryb zapisu
-  (sprawdzić, że pytanie o zatwierdzenie pojawia się przed zapisem)
+- Rozszerzenie o kolejne agenty (research, mail, kalendarz)
+- Ewentualnie LangGraph dla złożonych przepływów
 - Zawężenie obsługi błędów Fridaya w CLI do konkretnych typów wyjątków SDK
-- Integracja Jarvis → Friday przez SDK
