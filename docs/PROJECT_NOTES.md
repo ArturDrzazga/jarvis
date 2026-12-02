@@ -46,10 +46,27 @@ Budowa Jarvisa (osobisty asystent AI, główny koordynator) oraz Fridaya (agent 
   - zapis poza tasks/ i notes/ (np. jarvis/, tests/, .env, poza repo) odrzucany bez pytania
   - Bash i inne narzędzia niedostępne
   - opcja 5 pyta "Pozwolić Fridayowi na zapis plików? (t/n)"; tylko wyraźne "t" włącza zapis
-- Testy przechodzą (83)
 - Test end-to-end z zapisem przeszedł pomyślnie
+- Opcja 6 "Utwórz zadanie z opisu"
+  - jedno zdanie → Friday (tylko odczyt) przygotowuje szkic: tytuł i treść (draft_task, odpowiedź w JSON)
+  - Jarvis pokazuje szkic i pyta "Zapisać zadanie? (t/n)"; zapis do tasks/ tylko po "t"
+  - tytuł oczyszczany ze znaków niedozwolonych w nazwach plików; istniejące zadanie nie jest nadpisywane (sufiks " (2)")
+- Opcja 7 "Tryb rozmowy"
+  - pętla: zdanie → szkic zadania → "Zapisać zadanie? (t/n)"
+  - "t" oznacza zapis zadania i od razu uruchomienie Fridaya (z pytaniem o tryb zapisu, jak w opcji 5)
+  - raport w terminalu i w Obsidianie (Jarvis/Friday/)
+  - błędy nie przerywają rozmowy; "exit" lub "koniec" wraca do menu
+- Opcja 8 "Research w internecie" (moduł research.py)
+  - osobny agent z dostępem tylko do WebSearch i WebFetch (bez plików, Bash i ustawień projektu)
+  - odpowiedź po polsku: podsumowanie, najważniejsze ustalenia, lista źródeł
+  - raport do Obsidiana: <OBSIDIAN_VAULT_PATH>/Jarvis/Research/"Research - <temat> <data>.md"
+  - te same zasady co dla raportów Fridaya: data w nazwie, sufiks " (2)", brak nadpisywania
+- Aktualne menu: 1-4 notatki i zadania, 5 Friday na zadaniu, 6 zadanie z opisu,
+  7 tryb rozmowy, 8 research, 9 wyjście
+- Testy przechodzą (140)
 
 ## Następne kroki
-- Rozszerzenie o kolejne agenty (research, mail, kalendarz)
+- Ręczna próba opcji 6, 7 i 8 (odpowiedź w JSON i WebSearch przy logowaniu przez subskrypcję)
+- Rozszerzenie o kolejne agenty (mail, kalendarz)
 - Ewentualnie LangGraph dla złożonych przepływów
 - Zawężenie obsługi błędów Fridaya w CLI do konkretnych typów wyjątków SDK
