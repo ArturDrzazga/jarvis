@@ -67,21 +67,36 @@ Budowa Jarvisa (osobisty asystent AI, główny koordynator) oraz Fridaya (agent 
     (zapytanie, digest i pełny raport)
   - te same zasady co dla raportów Fridaya: data w nazwie, sufiks " (2)", brak nadpisywania
   - bez vaultu: komunikat, pełny raport dostępny przez "rozwiń" do końca sesji
-- Pamięć sesji (moduł session_memory.py)
-  - jedna notatka na uruchomienie: notes/session-YYYY-MM-DD-HHMM.md (notes/ jest w .gitignore)
-  - plik tworzony przy pierwszym zdarzeniu; sesja bez zdarzeń nie zostawia pliku
+- Notatka dzienna (moduł session_memory.py; zastąpiła wcześniejszą notatkę na sesję)
+  - jeden plik na dzień: notes/YYYY-MM-DD.md (notes/ jest w .gitignore)
+  - struktura: "# Dziennik — YYYY-MM-DD", "## Przebieg" z wpisami "- [HH:MM] [rodzaj] tekst",
+    "## Podsumowanie dnia"
+  - plik tworzony przy pierwszym wpisie dnia; kolejne uruchomienia Jarvisa tego dnia dopisują do niego;
+    po północy wpisy trafiają do pliku nowego dnia
   - wpisy zapisywane od razu, bez pytania: zadania, research (z digestem), decyzje użytkownika
     (zapis zadania, tryb zapisu Fridaya, każde zatwierdzenie/odrzucenie zapisu Fridaya), wyniki Fridaya
-  - "## Podsumowanie sesji": co ustaliliśmy, co zrobiliśmy, otwarte pytania, następne kroki
+  - "## Podsumowanie dnia" obejmuje cały dzień (wszystkie uruchomienia): co ustaliliśmy,
+    co zrobiliśmy, otwarte pytania, następne kroki
   - podsumowanie pisze agent bez żadnych narzędzi; gdy zawiedzie, powstaje z listy wpisów
   - aktualizowane przy wyjściu z trybu rozmowy i przy zamknięciu Jarvisa (także Ctrl+C);
     sekcja jest zastępowana, wpisy przebiegu zostają
+  - stare notes/session-*.md zostają bez konwersji
+- Retencja starych plików (moduł retention.py)
+  - przy starcie Jarvis szuka plików starszych niż RETENTION_DAYS (zmienna środowiskowa, domyślnie 30;
+    niepoprawna wartość lub < 1 → ostrzeżenie i 30)
+  - tylko pliki tworzone przez Jarvisa: notes/YYYY-MM-DD.md, notes/session-*.md,
+    Jarvis/Friday/"Raport Fridaya - *.md", Jarvis/Research/"Research - *.md"; ręczne notatki nietknięte
+  - wiek liczony z daty w nazwie pliku; pliki z dzisiaj i bez daty w nazwie nigdy nie są usuwane
+  - usuwanie tylko po zatwierdzeniu: lista plików i pytanie "Usunąć? (t/n)" (zgodnie z JARVIS_RULES.md)
+  - decyzja i "Usunięto N plików starszych niż N dni." zapisywane w notatce dnia
+  - bez OBSIDIAN_VAULT_PATH: czyszczone tylko notes/, vault pominięty z komunikatem
+- Dodano JARVIS_RULES.md: stałe zasady pracy Jarvisa i Fridaya (autoryzacja, uprawnienia, Git, jakość kodu)
 - Aktualne menu: 1-4 notatki i zadania, 5 Friday na zadaniu, 6 zadanie z opisu,
   7 tryb rozmowy, 8 research, 9 wyjście
-- Testy przechodzą (180)
+- Testy przechodzą (203)
 
 ## Następne kroki
-- Ręczna próba opcji 6, 7, 8 i podsumowania sesji
+- Ręczna próba opcji 6, 7, 8, podsumowania dnia i czyszczenia przy starcie
   (odpowiedź w JSON, WebSearch i agent podsumowujący przy logowaniu przez subskrypcję)
 - Rozszerzenie o kolejne agenty (mail, kalendarz)
 - Ewentualnie LangGraph dla złożonych przepływów
