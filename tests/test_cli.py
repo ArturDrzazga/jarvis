@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from jarvis import obsidian
 from jarvis.cli import get_choice, run, show_menu
 from jarvis.notes import load_note, save_note
 from jarvis.tasks import create_task, load_task
@@ -11,8 +12,12 @@ from jarvis.tasks import create_task, load_task
 
 @pytest.fixture(autouse=True)
 def _work_in_tmp(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Run every test in a temporary directory so default folders stay out of the repo."""
+    """Run every test in a temporary directory so default folders stay out of the repo.
+
+    Also unset the vault variable so no test can reach the user's real Obsidian vault.
+    """
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv(obsidian.VAULT_ENV_VARIABLE, raising=False)
 
 
 def _feed_input(monkeypatch: pytest.MonkeyPatch, *values: str) -> None:
@@ -177,3 +182,67 @@ def test_run_friday_option_handles_agent_error(
     _feed_input(monkeypatch, "5", "1", "6")
     run()
     assert "Error: Friday failed (session failed)" in capsys.readouterr().out
+
+
+def test_run_friday_option_saves_report_to_obsidian(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    create_task("alpha", "a")
+    _mock_run_friday(monkeypatch, report="Plan from Friday")
+    saved: list[tuple[str, str]] = []
+
+    def fake_save_friday_report(task_title: str, report: str) -> str:
+        saved.append((task_title, report))
+        return "vault/Jarvis/Friday/report.md"
+
+    monkeypatch.setattr("jarvis.obsidian.save_friday_report", fake_save_friday_report)
+    _feed_input(monkeypatch, "5", "1", "6")
+    run()
+    assert saved == [("alpha", "Plan from Friday")]
+    assert "Report saved to Obsidian: vault/Jarvis/Friday/report.md" in capsys.readouterr().out
+
+
+def test_run_friday_option_writes_to_vault_not_notes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    monkeypatch.setenv(obsidian.VAULT_ENV_VARIABLE, str(vault))
+    create_task("alpha", "a")
+    _mock_run_friday(monkeypatch, report="Plan from Friday")
+    _feed_input(monkeypatch, "5", "1", "6")
+    run()
+    reports = list((vault / "Jarvis" / "Friday").glob("Raport Fridaya - alpha *.md"))
+    assert len(reports) == 1
+    assert reports[0].read_text(encoding="utf-8") == "Plan from Friday"
+    assert not Path("notes").exists()
+
+
+def test_run_friday_option_vault_not_set_still_shows_report(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    create_task("alpha", "a")
+    _mock_run_friday(monkeypatch, report="Plan from Friday")
+    _feed_input(monkeypatch, "5", "1", "6")
+    run()
+    output = capsys.readouterr().out
+    assert "Plan from Friday" in output
+    assert "Error: OBSIDIAN_VAULT_PATH is not set; report not saved" in output
+    assert not Path("notes").exists()
+
+
+def test_run_friday_option_shows_report_when_save_fails(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    create_task("alpha", "a")
+    _mock_run_friday(monkeypatch, report="Plan from Friday")
+
+    def failing_save(task_title: str, report: str) -> str:
+        raise PermissionError("access denied")
+
+    monkeypatch.setattr("jarvis.obsidian.save_friday_report", failing_save)
+    _feed_input(monkeypatch, "5", "1", "6")
+    run()
+    output = capsys.readouterr().out
+    assert "Plan from Friday" in output
+    assert "Error: could not save report to Obsidian (access denied)" in output

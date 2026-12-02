@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from pathlib import Path
 
-from jarvis import agent, notes, tasks
+from jarvis import agent, notes, obsidian, tasks
 
 MENU_OPTIONS: dict[str, str] = {
     "1": "Dodaj notatkę",
@@ -87,8 +87,29 @@ def _select_task(titles: list[str]) -> str | None:
     return titles[int(answer) - 1]
 
 
+def _save_report(task_title: str, report: str) -> None:
+    """Save Friday's report to the Obsidian vault and tell the user the result.
+
+    A failed save is reported to the user but never raised, so the menu
+    keeps running and the report already shown stays visible.
+
+    Args:
+        task_title: Title of the task Friday worked on.
+        report: Friday's report text.
+    """
+    try:
+        path = obsidian.save_friday_report(task_title, report)
+    except obsidian.VaultConfigError as error:
+        print(f"Error: {error}; report not saved")
+        return
+    except (OSError, ValueError) as error:
+        print(f"Error: could not save report to Obsidian ({error})")
+        return
+    print(f"Report saved to Obsidian: {path}")
+
+
 def run_friday_on_task() -> None:
-    """Let the user pick a task and print Friday's report on it.
+    """Let the user pick a task, print Friday's report and save it to Obsidian.
 
     Friday runs read-only and authenticates with the claude.ai login,
     as configured in jarvis.agent.
@@ -111,6 +132,8 @@ def run_friday_on_task() -> None:
     print()
     print("=== Friday's report ===")
     print(report)
+    print()
+    _save_report(title, report)
 
 
 ACTIONS: dict[str, Callable[[], None]] = {
