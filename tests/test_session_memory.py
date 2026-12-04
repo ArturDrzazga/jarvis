@@ -168,6 +168,22 @@ def test_logging_never_writes_a_day_summary() -> None:
     assert "## Podsumowanie dnia" not in _text()
 
 
+def test_entries_logged_by_the_summarizer_are_kept() -> None:
+    session: SessionMemory
+
+    def summarizer(log: str) -> dict[str, list[str]]:
+        session.log("tokeny", "Podsumowanie dnia — gotowe: wyjście 10 tokenów")
+        return SUMMARY
+
+    session = _session(summarizer=summarizer)
+    session.log("zadanie", "Utworzono zadanie")
+    text = _text(session.write_day_summary())  # type: ignore[arg-type]
+    assert "- [14:31] [zadanie] Utworzono zadanie" in text
+    assert "[tokeny] Podsumowanie dnia — gotowe: wyjście 10 tokenów" in text
+    assert text.index("[tokeny]") < text.index("## Podsumowanie dnia")
+    assert text.count("## Podsumowanie dnia") == 1
+
+
 def test_day_summary_works_in_a_run_without_own_entries() -> None:
     earlier = _session("09:00")
     earlier.log("zadanie", "rano")

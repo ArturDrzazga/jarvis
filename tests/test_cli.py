@@ -9,6 +9,7 @@ import pytest
 from jarvis import agent as agent_module
 from jarvis import events, obsidian
 from jarvis.agent import TaskDraft
+from jarvis import cli
 from jarvis.cli import get_choice, offer_cleanup, run, show_menu
 from jarvis.notes import load_note, save_note
 from jarvis.permissions import decide
@@ -77,6 +78,18 @@ def test_run_removes_its_event_listener(monkeypatch: pytest.MonkeyPatch) -> None
     _feed_input(monkeypatch, "9")
     run()
     assert events._listeners == []
+
+
+def test_log_usage_records_only_finished_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = SessionMemory(folder=DIARY, now=lambda: datetime(2026, 12, 2, 9, 0), summarizer=lambda _log: {})
+    monkeypatch.setattr(cli, "_session", session)
+    cli._log_usage(events.Event(events.AGENT_STARTED, "research", "Research szuka"))
+    cli._log_usage(events.Event(events.AGENT_TOOL, "research", "Research: WebSearch AI"))
+    cli._log_usage(events.Event(events.AGENT_FAILED, "research", "Research: błąd (x)"))
+    cli._log_usage(events.Event(events.AGENT_FINISHED, "research", "Research — gotowe: wyjście 45 tokenów"))
+    assert [(entry.kind, entry.text) for entry in session.entries] == [
+        ("tokeny", "Research — gotowe: wyjście 45 tokenów")
+    ]
 
 
 def test_add_note_saves_note(

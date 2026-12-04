@@ -120,6 +120,18 @@ Budowa Jarvisa (osobisty asystent AI, główny koordynator) oraz Fridaya (agent 
 - Uwaga: OBSIDIAN_VAULT_PATH ustawiona przez setx jest widoczna dopiero w nowym terminalu;
   Jarvisa uruchamiaj z terminala otwartego po jej ustawieniu
 
+## Status na 2026-12-04
+- JARVIS_RULES.md skrócony (szczegóły w sekcji „Zasady pracy” niżej)
+- Zdarzenia agentów (moduł events.py): Event(kind, agent, text, data), subscribe/emit
+  - final_result emituje: start („Friday pracuje”, „Research szuka”), każde narzędzie
+    (nazwa i cel: plik, wzorzec, polecenie, zapytanie), koniec z użyciem tokenów albo błąd
+  - dziś odbiorcy: wydruk w terminalu i notatka dnia; w przyszłości HUD
+  - wadliwy odbiorca nie przerywa pracy agenta
+- Pomiar tokenów: po każdej sesji agenta wpis [tokeny] w notatce dnia
+  (wejście, cache odczyt/zapis, wyjście, tury, czas)
+- Kolejne kroki planu Jarvis (beta): narzędzia MCP run_friday, run_research, draft_task;
+  tryb „Jarvis (beta)” na ClaudeSDKClient; testy polityki sesji Jarvisa; lista do testu ręcznego
+
 ## Zasady pracy — szczegóły (JARVIS_RULES.md)
 - 2026-12-04: JARVIS_RULES.md skrócony do krótkiej listy reguł (ok. 2000 znaków);
   szczegóły i uzasadnienia są tutaj

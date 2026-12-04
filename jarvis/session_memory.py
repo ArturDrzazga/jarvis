@@ -299,8 +299,10 @@ class SessionMemory:
         except Exception:  # noqa: BLE001
             summary = mechanical_summary(log_text)
             automatic = True
-        text = f"{log_part.rstrip()}\n\n{self._summary_markdown(summary, automatic)}"
         try:
+            # Re-read: entries logged while the summarizer ran (e.g. its token usage) must not be lost.
+            log_part = _split_note(path.read_text(encoding="utf-8"))[0]
+            text = f"{log_part.rstrip()}\n\n{self._summary_markdown(summary, automatic)}"
             path.write_text(text, encoding="utf-8")
         except OSError as error:
             print(f"Warning: could not write daily summary ({error})")

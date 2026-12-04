@@ -46,6 +46,12 @@ def _log(kind: str, text: str, details: str | None = None) -> None:
         _session.log(kind, text, details)
 
 
+def _log_usage(event: events.Event) -> None:
+    """Record the token usage of a finished agent session in the daily note."""
+    if event.kind == events.AGENT_FINISHED:
+        _log("tokeny", event.text)
+
+
 def _answer_word(value: bool) -> str:
     """Return the Polish word for a yes/no decision."""
     return "tak" if value else "nie"
@@ -620,6 +626,7 @@ def run(session: SessionMemory | None = None) -> None:
     _last_research = None
     _cleanup_offered = False
     stop_printing = events.subscribe(events.print_event)
+    stop_usage_log = events.subscribe(_log_usage)
     try:
         while True:
             show_menu()
@@ -641,6 +648,7 @@ def run(session: SessionMemory | None = None) -> None:
             except ValueError as error:
                 print(f"Error: {error}")
     finally:
+        stop_usage_log()
         stop_printing()
         _session = None
         _last_research = None
