@@ -221,20 +221,38 @@ def _save_report(task_title: str, report: str) -> str | None:
     return _save_to_obsidian(obsidian.save_friday_report, task_title, report)
 
 
-def _run_friday_and_report(title: str) -> None:
-    """Run Friday on a saved task, print the report and save it to Obsidian.
-
-    Friday is read-only unless the user explicitly allows writes for this run.
-    In write mode the permission policy applies (see jarvis.permissions):
-    tasks/ and notes/ automatically, other files and every command after
-    approval, secrets, outside the repository and push never. Errors are
-    reported, never raised.
+def ask_friday_write(title: str) -> bool:
+    """Ask whether Friday may write files while working on a task, and log the answer.
 
     Args:
-        title: Title of a task stored in the tasks folder.
+        title: Title of the task Friday is about to work on.
+
+    Returns:
+        True only for an explicit yes; any other answer keeps Friday read-only.
     """
     allow_write = _ask_allow_write()
     _log("decyzja", f"Zapis plików przez Fridaya przy zadaniu „{title}”: {_answer_word(allow_write)}")
+    return allow_write
+
+
+def friday_on_task(title: str, allow_write: bool) -> tuple[str, str | None]:
+    """Run Friday on a saved task, save the report to Obsidian and log the run.
+
+    The write mode must already be decided by the user (see ask_friday_write).
+    In write mode the permission policy applies (see jarvis.permissions):
+    tasks/ and notes/ automatically, other files and every command after
+    approval, secrets, outside the repository and push never.
+
+    Args:
+        title: Title of a task stored in the tasks folder.
+        allow_write: Whether the user enabled write mode for this run.
+
+    Returns:
+        Friday's report and the path of its Obsidian copy (None if not saved).
+
+    Raises:
+        Exception: Any failure of Friday's session, after it is logged.
+    """
     if allow_write:
         print(
             "Write mode on: tasks/ and notes/ automatically; other files and every "
@@ -245,17 +263,34 @@ def _run_friday_and_report(title: str) -> None:
         report = agent.run_friday(
             task_path, allow_write=allow_write, approve=_approve_and_log, notify=_notify_and_log
         )
+    except Exception as error:
+        _log("Friday", f"Błąd przy zadaniu „{title}”: {error}")
+        raise
+    path = _save_report(title, report)
+    _log("Friday", f"Wykonano zadanie „{title}”; raport: {path or 'tylko w terminalu'}")
+    return report, path
+
+
+def _run_friday_and_report(title: str) -> None:
+    """Ask about write mode, run Friday on a saved task and print the report.
+
+    The report is also saved to Obsidian (see friday_on_task). Errors are
+    reported, never raised.
+
+    Args:
+        title: Title of a task stored in the tasks folder.
+    """
+    allow_write = ask_friday_write(title)
+    try:
+        report, _path = friday_on_task(title, allow_write)
     # Any failure inside the SDK session must not crash the menu loop.
     except Exception as error:  # noqa: BLE001
         print(f"Error: Friday failed ({error})")
-        _log("Friday", f"Błąd przy zadaniu „{title}”: {error}")
         return
     print()
     print("=== Friday's report ===")
     print(report)
     print()
-    path = _save_report(title, report)
-    _log("Friday", f"Wykonano zadanie „{title}”; raport: {path or 'tylko w terminalu'}")
 
 
 def run_friday_on_task() -> None:
@@ -312,7 +347,7 @@ def _unique_title(title: str, existing: list[str]) -> str:
     return candidate
 
 
-def _draft_and_save(description: str) -> str | None:
+def draft_and_save(description: str) -> str | None:
     """Draft a task with Friday, show it and save it after the user approves.
 
     Friday (read-only) drafts the title and body; Jarvis cleans the title,
@@ -371,34 +406,31 @@ def create_task_from_description() -> None:
     if not description:
         print("Error: task description is empty")
         return
-    _draft_and_save(description)
+    draft_and_save(description)
 
 
-def _research(query: str) -> ResearchResult | None:
-    """Run web research, show the digest, save the full report and log the digest.
+def research_and_save(query: str) -> tuple[ResearchResult, str | None]:
+    """Run web research, save the full report to Obsidian and log the digest.
 
     The full report goes to <vault>/Jarvis/Research/; without a vault it stays
-    available for "rozwiń" during this run. Errors are reported, never raised.
+    available for "rozwiń" during this run.
 
     Args:
         query: Research question; must not be empty.
 
     Returns:
-        The research result, or None if the research failed.
+        The research result and the path of its Obsidian copy (None if not saved).
+
+    Raises:
+        Exception: Any failure of the research session, after it is logged.
     """
     global _last_research
     try:
         result = research.run_research(query)
-    # Any failure inside the SDK session must not crash the menu loop.
-    except Exception as error:  # noqa: BLE001
-        print(f"Error: research failed ({error})")
+    except Exception as error:
         _log("research", f"„{query}”: błąd ({error})")
-        return None
+        raise
     _last_research = result
-    print()
-    print("=== Research digest ===")
-    print(result.digest())
-    print()
     title = _clean_title(query)
     path: str | None = None
     if title:
@@ -410,6 +442,30 @@ def _research(query: str) -> ResearchResult | None:
         f"„{query}” — pełny raport: {path or 'niezapisany (tylko w tej sesji)'}",
         details=result.digest(),
     )
+    return result, path
+
+
+def _research(query: str) -> ResearchResult | None:
+    """Run web research (see research_and_save) and show the digest.
+
+    Errors are reported, never raised.
+
+    Args:
+        query: Research question; must not be empty.
+
+    Returns:
+        The research result, or None if the research failed.
+    """
+    try:
+        result, _path = research_and_save(query)
+    # Any failure inside the SDK session must not crash the menu loop.
+    except Exception as error:  # noqa: BLE001
+        print(f"Error: research failed ({error})")
+        return None
+    print()
+    print("=== Research digest ===")
+    print(result.digest())
+    print()
     return result
 
 
@@ -593,7 +649,7 @@ def conversation_mode() -> None:
                 print(EXPAND_HINT)
             continue
         _log("rozmowa", f"Użytkownik: {text}")
-        title = _draft_and_save(text)
+        title = draft_and_save(text)
         if title is not None:
             _run_friday_and_report(title)
 
