@@ -2,6 +2,9 @@
 .env
 .env.*
 
+# Lokalne ustawienia Claude Code (prywatne)
+.claude/settings.local.json
+
 # Pliki Pythona
 __pycache__/
 *.py[cod]
