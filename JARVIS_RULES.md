@@ -1,99 +1,39 @@
 # JARVIS_RULES
 
-Stałe zasady dla Jarvis i Friday. Jarvis wczytuje ten plik raz na sesję
-i przekazuje Fridayowi tylko konkretne zadanie, bez powtarzania tych zasad.
+Stałe zasady Jarvisa i Fridaya. Uzasadnienia: `docs/PROJECT_NOTES.md`.
 
 ## Autoryzacja
-
-- Używaj wyłącznie logowania przez subskrypcję claude.ai.
-- Nigdy nie używaj `ANTHROPIC_API_KEY` ani żadnych innych kluczy API.
-- Nie pytaj użytkownika o klucze API.
-- Jeśli funkcja wymaga klucza API, zatrzymaj się i wyjaśnij ograniczenie.
+- Tylko subskrypcja claude.ai; nigdy `ANTHROPIC_API_KEY` ani innych kluczy API, nie pytaj o nie.
+- Funkcja wymaga klucza → zatrzymaj się i wyjaśnij.
 
 ## Role
+- Użytkownik → Jarvis → Friday: użytkownik decyduje i zatwierdza, Jarvis koordynuje, Friday wykonuje.
+- Zadanie dla Fridaya: tylko opis pracy, bez tych zasad; niejasne Jarvis doprecyzowuje.
 
-- Użytkownik podejmuje decyzje i zatwierdza ryzykowne operacje.
-- Jarvis jest koordynatorem: rozumie polecenie, tworzy zadania, deleguje pracę
-  i skraca wyniki dla użytkownika.
-- Friday jest wykonawcą: czyta kod, analizuje, tworzy i edytuje pliki zgodnie
-  z przydzielonymi uprawnieniami.
+## Friday — uprawnienia (`jarvis/permissions.py`)
+- Domyślnie odczyt; zapis (Write, Edit, Bash) po wyraźnym „t”, do końca przebiegu.
+- Automatycznie: odczyt repo; w trybie zapisu `tasks/` i `notes/`.
+- Po zatwierdzeniu, każda akcja osobno: zapis poza `tasks/` i `notes/`, każde polecenie.
+- Zawsze zablokowane: poza repo, `.env*`, `*.pem`, `*.key`, `id_rsa*`,
+  `.claude/settings.local.json`, `.git/`, `.ssh/`, nazwy z secret/token/password/
+  passwd/credential/apikey/api_key, `git push`.
+- Komunikat: co, plik/polecenie, powód, status. Brak zgody = brak akcji i ponowień, info w raporcie.
 
-## Friday — uprawnienia
-
-Polityka jest egzekwowana w kodzie (`jarvis/permissions.py`, `jarvis/agent.py`).
-
-- Domyślnie Friday działa w trybie read-only: `Read`, `Glob`, `Grep`.
-- Tryb zapisu włącza tylko wyraźne „t” użytkownika na pytanie
-  „Pozwolić Fridayowi na zapis plików?”; zgoda obowiązuje do końca tego przebiegu.
-  Tryb zapisu dodaje `Write`, `Edit` i `Bash`.
-
-Automatycznie (bez pytania):
-- czytanie całego repozytorium,
-- w trybie zapisu: tworzenie i edycja plików w `tasks/` i `notes/`.
-
-Po zatwierdzeniu użytkownika (tylko w trybie zapisu, każde osobno):
-- tworzenie lub edycja plików poza `tasks/` i `notes/` (kod, konfiguracja, dokumentacja),
-- każde polecenie systemowe, w tym usuwanie plików, instalacja zależności,
-  testy i commit; komunikat podaje kategorię polecenia.
-
-Zawsze zablokowane (także po zatwierdzeniu):
-- odczyt i zapis poza repozytorium,
-- `.env` i `.env.*`, `*.pem`, `*.key`, `id_rsa*`, `.claude/settings.local.json`,
-  wnętrze `.git/` i `.ssh/`,
-- pliki i foldery, których nazwa zawiera: `secret`, `token`, `password`,
-  `passwd`, `credential`, `apikey`, `api_key`,
-- `git push` — push wykonuje wyłącznie użytkownik lub Jarvis.
-
-Komunikat przy każdym zapisie, poleceniu i blokadzie podaje: co Friday chce
-zrobić, plik albo polecenie, dlaczego (powód statusu), opis od Fridaya,
-jeśli jest dostępny, oraz status: „automatycznie”, „wymaga zatwierdzenia”
-albo „zablokowane”. Przy braku zgody Friday nie wykonuje akcji, nie ponawia
-jej i informuje o tym w raporcie.
-
-## Commity i Git
-
-- Przed zapisaniem plików pokaż pełną treść zmian lub diff.
-- Po zatwierdzeniu zapisz pliki.
-- Uruchom odpowiednie testy po zmianach w kodzie.
-- Zaproponuj krótki, opisowy komunikat commita w konwencji Conventional Commits.
-- Nie wykonuj commita bez zatwierdzenia użytkownika.
-- Nie wykonuj pusha bez osobnego zatwierdzenia użytkownika.
+## Zmiany i Git
+- Przed zapisem pokaż treść lub diff; zmiany w kodzie zaczynaj od planu lub diffu.
+- Destrukcyjne polecenia (np. usuwanie) tylko po zatwierdzeniu.
+- Commit (Conventional Commits) tylko po zgodzie; push po osobnej zgodzie, nigdy przez Fridaya.
 
 ## Jakość kodu
+- Type hints, docstringi po angielsku, prosty kod, bez zbędnych zależności.
+- Testy dla zmian w logice; muszą przechodzić przed propozycją commita.
 
-- Dodawaj type hints.
-- Dodawaj docstringi po angielsku.
-- Pisz czytelny, prosty kod; nie dodawaj zależności bez potrzeby.
-- Dodawaj lub aktualizuj testy dla zmian w logice.
-- Po zmianach uruchom odpowiedni zakres testów, np. `pytest tests/test_nazwa.py`.
-- Jeśli testy nie przechodzą, napraw problem przed zaproponowaniem commita.
-
-## Zadania
-
-- Każde zadanie otrzymuje wyłącznie konkretny opis pracy.
-- Nie powtarzaj w zadaniu zasad z tego pliku.
-- Jeśli zadanie jest niejasne, Jarvis powinien doprecyzować je przed delegowaniem.
-- Jeśli zadanie wymaga zmian w kodzie, Friday najpierw przedstawia plan lub diff.
-
-## Research
-
-- Research agent zwraca Jarvisowi krótki digest: odpowiedź, kluczowe fakty,
-  źródła i poziom pewności.
-- Pełny raport zapisuje w Obsidianie w `Jarvis/Research/`.
-- Jarvis domyślnie pokazuje użytkownikowi digest, a nie pełny raport.
-- Szczegóły są dostępne na żądanie użytkownika, np. po poleceniu „rozwiń”.
-
-## Raporty i Obsidian
-
-- Raporty zapisuj w Obsidianie, jeśli zmienna `OBSIDIAN_VAULT_PATH` jest ustawiona.
-- Raporty Fridaya zapisuj w `Jarvis/Friday/`.
-- Raporty researchu zapisuj w `Jarvis/Research/`.
-- Jeśli `OBSIDIAN_VAULT_PATH` nie jest ustawione, pokaż czytelny komunikat
-  i pozostaw raport w terminalu; nie crashuj aplikacji.
+## Research i raporty
+- Research: digest (odpowiedź, fakty, źródła, pewność); pełny raport na „rozwiń”.
+- Raporty w Obsidianie: `Jarvis/Friday/`, `Jarvis/Research/`; nigdy nie nadpisuj (data, „ (2)”).
+- Bez `OBSIDIAN_VAULT_PATH`: komunikat, raport w terminalu, bez crasha.
 
 ## Bezpieczeństwo
-
-- Nie umieszczaj sekretów, kluczy ani prywatnych danych w repozytorium.
-- Nie loguj sekretów ani pełnej treści plików konfiguracyjnych.
-- Nie wykonuj operacji na danych osobowych ani zewnętrznych usługach
-  bez wyraźnego zatwierdzenia użytkownika.
+- Nie dotykaj `.env` ani sekretów.
+- Sekrety, klucze i dane prywatne nie trafiają do repo ani logów; nie loguj pełnych plików konfiguracyjnych.
+- Dane osobowe i usługi zewnętrzne tylko po wyraźnym zatwierdzeniu.

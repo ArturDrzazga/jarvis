@@ -120,6 +120,22 @@ Budowa Jarvisa (osobisty asystent AI, główny koordynator) oraz Fridaya (agent 
 - Uwaga: OBSIDIAN_VAULT_PATH ustawiona przez setx jest widoczna dopiero w nowym terminalu;
   Jarvisa uruchamiaj z terminala otwartego po jej ustawieniu
 
+## Zasady pracy — szczegóły (JARVIS_RULES.md)
+- 2026-12-04: JARVIS_RULES.md skrócony do krótkiej listy reguł (ok. 2000 znaków);
+  szczegóły i uzasadnienia są tutaj
+- Jarvis wczytuje zasady raz na sesję i przekazuje Fridayowi tylko konkretne zadanie,
+  bez powtarzania zasad
+- Autoryzacja: wyłącznie logowanie przez subskrypcję claude.ai; jeśli funkcja wymaga klucza API,
+  agent zatrzymuje się i wyjaśnia ograniczenie zamiast prosić o klucz
+- Role: Jarvis rozumie polecenie, tworzy zadania, deleguje pracę i skraca wyniki dla użytkownika;
+  Friday czyta kod, analizuje, tworzy i edytuje pliki zgodnie z przydzielonymi uprawnieniami
+- Polityka uprawnień Fridaya: pełny opis stref, komunikatów i ograniczeń w sekcji „Status na 2026-12-02”
+- Przebieg zmian: pełna treść lub diff → zatwierdzenie → zapis plików → testy (np.
+  `pytest tests/test_nazwa.py`) → propozycja commita w konwencji Conventional Commits →
+  zgoda → commit; push wymaga osobnej zgody
+- Gdy testy nie przechodzą, problem naprawia się przed zaproponowaniem commita
+- Research: użytkownik domyślnie widzi digest, a nie pełny raport; szczegóły na żądanie („rozwiń”)
+
 ## Następne kroki
 - Ręczna próba opcji 6, 7, 8, komendy /end-day i czyszczenia na końcu sesji
   (odpowiedź w JSON, WebSearch i agent podsumowujący przy logowaniu przez subskrypcję)
