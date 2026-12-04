@@ -16,7 +16,7 @@ from claude_agent_sdk import (
     ToolUseBlock,
 )
 
-from jarvis import agent, events
+from jarvis import agent, events, permissions
 from jarvis.agent import (
     TaskDraft,
     draft_task,
@@ -510,3 +510,28 @@ def test_tool_target_shortens_long_values() -> None:
     assert len(target) == agent.TOOL_TARGET_CHARS
     assert target.endswith("…")
     assert agent._tool_target({"other": "value"}) == ""
+
+
+def test_jarvis_profile_hook_and_handler(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    profile = permissions.jarvis_profile(agent.REPO_ROOT, tmp_path / "vault", True, ("mcp__jarvis__run_friday",))
+    hook = make_policy_hook(True, notify=lambda decision: None, profile=profile)
+    hook_result = asyncio.run(hook({"tool_name": "mcp__jarvis__run_friday", "tool_input": {}}, None, None))
+    assert hook_result == {}
+    code_edit = asyncio.run(hook({"tool_name": "Edit", "tool_input": {"file_path": "jarvis/cli.py"}}, None, None))
+    assert code_edit["hookSpecificOutput"]["permissionDecision"] == "ask"
+    approver = Approver(False)
+    handler = make_permission_handler(approver, notify=lambda decision: None, profile=profile)
+    result = asyncio.run(handler("Edit", {"file_path": "jarvis/cli.py"}, ToolPermissionContext()))
+    assert isinstance(result, PermissionResultDeny)
+    assert approver.calls[0].agent_genitive == "Jarvisa"
+    assert "Odrzucono — Jarvis nie wykona tej akcji." in capsys.readouterr().out
+    allowed = asyncio.run(handler("mcp__jarvis__run_friday", {"task_title": "x"}, ToolPermissionContext()))
+    assert isinstance(allowed, PermissionResultAllow)
+
+
+def test_print_notice_skips_own_tools(capsys: pytest.CaptureFixture[str]) -> None:
+    tool_name = "mcp__jarvis__run_research"
+    agent.print_notice(Decision(Status.AUTOMATIC, "Użyj narzędzia", tool_name, "własne narzędzie", tool_name))
+    assert capsys.readouterr().out == ""

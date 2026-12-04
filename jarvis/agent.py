@@ -21,7 +21,7 @@ from claude_agent_sdk import (
 
 from jarvis import events, permissions
 from jarvis.events import Event
-from jarvis.permissions import Decision, Status
+from jarvis.permissions import Decision, Profile, Status
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FRIDAY_DEFINITION = REPO_ROOT / ".claude" / "agents" / "friday.md"
@@ -123,29 +123,37 @@ def ask_in_terminal(decision: Decision) -> bool:
     return answer in ("t", "tak", "y", "yes")
 
 
+def _is_quiet(decision: Decision) -> bool:
+    """Return True for automatic calls that are not announced: reads and the agent's own tools."""
+    if decision.status is not Status.AUTOMATIC:
+        return False
+    return decision.tool_name in permissions.READ_TOOLS or decision.tool_name.startswith("mcp__")
+
+
 def print_notice(decision: Decision) -> None:
     """Tell the user about an automatic write or a blocked action.
 
-    Automatic reads are not reported, to keep the output readable.
+    Automatic reads and the agent's own tools are not reported, to keep the
+    output readable (tool calls are visible as progress events).
 
     Args:
         decision: The policy decision for the tool call.
     """
-    if decision.status is Status.AUTOMATIC and decision.tool_name in permissions.READ_TOOLS:
+    if _is_quiet(decision):
         return
     print()
     print(decision.message())
 
 
 def _decide(
-    tool_name: str, tool_input: dict[str, Any], allow_write: bool, readable: frozenset[Path]
+    tool_name: str, tool_input: dict[str, Any], profile: Profile, readable: frozenset[Path]
 ) -> Decision:
     """Apply the permission policy, letting Friday read its own task file wherever it is."""
     if tool_name == "Read":
         raw_path = str(tool_input.get("file_path", "") or "")
         if raw_path and Path(raw_path).resolve() in readable:
             return Decision(Status.AUTOMATIC, "Odczytaj plik", raw_path, "plik zadania", tool_name, tool_input)
-    return permissions.decide(tool_name, tool_input, REPO_ROOT, allow_write)
+    return permissions.decide_for(tool_name, tool_input, profile)
 
 
 def make_permission_handler(
@@ -153,29 +161,33 @@ def make_permission_handler(
     allow_write: bool = True,
     notify: NotifyCallback = print_notice,
     readable: frozenset[Path] = frozenset(),
+    profile: Profile | None = None,
 ) -> PermissionHandler:
-    """Build the can_use_tool callback that applies Friday's permission policy.
+    """Build the can_use_tool callback that applies an agent's permission policy.
 
     Automatic calls are allowed (writes are announced through ``notify``),
     blocked calls are denied and announced, and calls that need approval are
     allowed only if ``approve`` returns True. A rejection is announced to the
-    user and explained to Friday, who must not retry it.
+    user and explained to the agent, who must not retry it.
 
     Args:
         approve: Function asked to approve each call that needs approval.
-        allow_write: Whether the user enabled write mode for this run.
+        allow_write: Whether the user enabled write mode for this run
+            (used only for Friday's default profile).
         notify: Function told about automatic writes, blocks and rejections.
         readable: Extra files Friday may read even outside the repository.
+        profile: The agent's permission zones; defaults to Friday's.
 
     Returns:
         An async permission handler for ClaudeAgentOptions.can_use_tool.
     """
     lock = asyncio.Lock()
+    zones = profile or permissions.friday_profile(REPO_ROOT, allow_write)
 
     async def handle(
         tool_name: str, tool_input: dict[str, Any], context: ToolPermissionContext
     ) -> PermissionResult:
-        decision = _decide(tool_name, tool_input, allow_write, readable)
+        decision = _decide(tool_name, tool_input, zones, readable)
         if decision.status is Status.AUTOMATIC:
             notify(decision)
             return PermissionResultAllow()
@@ -186,7 +198,7 @@ def make_permission_handler(
         async with lock:
             approved = await asyncio.to_thread(approve, decision)
         if not approved:
-            print("Odrzucono — Friday nie wykona tej akcji.")
+            print(f"Odrzucono — {zones.agent} nie wykona tej akcji.")
             return PermissionResultDeny(
                 message="The user rejected this action. Do not retry it; mention it in your report."
             )
@@ -196,7 +208,10 @@ def make_permission_handler(
 
 
 def make_policy_hook(
-    allow_write: bool, notify: NotifyCallback = print_notice, readable: frozenset[Path] = frozenset()
+    allow_write: bool,
+    notify: NotifyCallback = print_notice,
+    readable: frozenset[Path] = frozenset(),
+    profile: Profile | None = None,
 ) -> HookCallback:
     """Build the PreToolUse hook that enforces the policy on every tool call.
 
@@ -206,23 +221,30 @@ def make_policy_hook(
     ("ask"), even if some settings file would allow them, so approval cannot
     be skipped.
 
+    Reads and the agent's own (trusted) tools pass without "ask".
+
     Args:
-        allow_write: Whether the user enabled write mode for this run.
+        allow_write: Whether the user enabled write mode for this run
+            (used only for Friday's default profile).
         notify: Function told about blocked calls.
         readable: Extra files Friday may read even outside the repository.
+        profile: The agent's permission zones; defaults to Friday's.
 
     Returns:
         An async PreToolUse hook callback.
     """
+    zones = profile or permissions.friday_profile(REPO_ROOT, allow_write)
 
     async def hook(input_data: Any, tool_use_id: str | None, context: Any) -> dict[str, Any]:
         tool_name = str(input_data.get("tool_name", ""))
         tool_input = input_data.get("tool_input") or {}
-        decision = _decide(tool_name, tool_input, allow_write, readable)
+        decision = _decide(tool_name, tool_input, zones, readable)
         if decision.status is Status.BLOCKED:
             notify(decision)
             verdict, reason = "deny", f"Zablokowane przez politykę uprawnień: {decision.reason}"
-        elif decision.status is Status.AUTOMATIC and tool_name in permissions.READ_TOOLS:
+        elif decision.status is Status.AUTOMATIC and (
+            tool_name in permissions.READ_TOOLS or tool_name in zones.trusted_tools
+        ):
             return {}
         else:
             verdict, reason = "ask", decision.reason
