@@ -14,12 +14,14 @@ AGENT_LABELS = {
     "draft": "Friday (szkic zadania)",
     "research": "Research",
     "summary": "Podsumowanie dnia",
+    "jarvis": "Jarvis",
 }
 STARTED_TEXTS = {
     "friday": "Friday pracuje",
     "draft": "Friday przygotowuje szkic zadania",
     "research": "Research szuka",
     "summary": "Jarvis podsumowuje dzień",
+    "jarvis": "Jarvis myśli",
 }
 
 
@@ -29,7 +31,7 @@ class Event:
 
     Attributes:
         kind: AGENT_STARTED, AGENT_TOOL, AGENT_FINISHED or AGENT_FAILED.
-        agent: Agent id: "friday", "draft", "research" or "summary".
+        agent: Agent id: "friday", "draft", "research", "summary" or "jarvis".
         text: Short Polish description for people, e.g. "Friday pracuje".
         data: Machine-readable details (tool name and target, token usage).
     """

@@ -196,3 +196,36 @@ def test_create_server_registers_jarvis_tools() -> None:
         "mcp__jarvis__run_friday",
         "mcp__jarvis__run_research",
     )
+
+
+# --- queue --------------------------------------------------------------------------
+
+
+def test_tools_run_one_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+    import time
+
+    running = 0
+    overlap: list[int] = []
+    guard = threading.Lock()
+
+    def slow_research(query: str) -> tuple[ResearchResult, str | None]:
+        nonlocal running
+        with guard:
+            running += 1
+            overlap.append(running)
+        time.sleep(0.05)
+        with guard:
+            running -= 1
+        return RESULT, None
+
+    monkeypatch.setattr(cli, "research_and_save", slow_research)
+
+    async def both() -> None:
+        await asyncio.gather(
+            tools.run_research.handler({"query": "A"}),
+            tools.run_research.handler({"query": "B"}),
+        )
+
+    asyncio.run(both())
+    assert overlap == [1, 1]

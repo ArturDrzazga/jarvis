@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from datetime import date
+from functools import partial
 from pathlib import Path
 
 from jarvis import agent, events, notes, obsidian, research, retention, tasks
@@ -18,10 +19,11 @@ MENU_OPTIONS: dict[str, str] = {
     "6": "Utwórz zadanie z opisu",
     "7": "Tryb rozmowy",
     "8": "Research w internecie",
-    "9": "Wyjście",
+    "9": "Jarvis (beta)",
+    "10": "Wyjście",
 }
 
-EXIT_CHOICE = "9"
+EXIT_CHOICE = "10"
 TASKS_FOLDER = "tasks"
 YES_ANSWERS = ("t", "tak", "y", "yes")
 CONVERSATION_EXIT_WORDS = ("exit", "koniec")
@@ -150,34 +152,36 @@ def _ask_allow_write() -> bool:
     return _ask_yes("Pozwolić Fridayowi na zapis plików? (t/n): ")
 
 
-def _approve_and_log(decision: Decision) -> bool:
-    """Ask the user to approve one of Friday's actions and record the decision.
+def _approve_and_log(decision: Decision, agent_name: str = "Friday") -> bool:
+    """Ask the user to approve one of an agent's actions and record the decision.
 
     Args:
         decision: Policy decision for a change or command that needs approval.
+        agent_name: Who asks, as shown in the daily note.
 
     Returns:
         True if the user approved the action.
     """
     approved = agent.ask_in_terminal(decision)
     verdict = "zatwierdzono" if approved else "odrzucono"
-    _log("decyzja", f"Friday: {decision.action} — {decision.target}: {verdict}")
+    _log("decyzja", f"{agent_name}: {decision.action} — {decision.target}: {verdict}")
     return approved
 
 
-def _notify_and_log(decision: Decision) -> None:
+def _notify_and_log(decision: Decision, agent_name: str = "Friday") -> None:
     """Show an automatic write or a blocked action and record it in the daily note.
 
-    Automatic reads are neither shown nor recorded.
+    Automatic reads and the agent's own tools are neither shown nor recorded.
 
     Args:
-        decision: Policy decision for one of Friday's tool calls.
+        decision: Policy decision for one of the agent's tool calls.
+        agent_name: Whose call it is, as shown in the daily note.
     """
     agent.print_notice(decision)
     if decision.status is Status.BLOCKED:
-        _log("Friday", f"Zablokowano: {decision.action} — {decision.target} ({decision.reason})")
-    elif decision.tool_name not in ("Read", "Glob", "Grep"):
-        _log("Friday", f"Automatycznie: {decision.action} — {decision.target}")
+        _log(agent_name, f"Zablokowano: {decision.action} — {decision.target} ({decision.reason})")
+    elif decision.tool_name not in ("Read", "Glob", "Grep") and not decision.tool_name.startswith("mcp__"):
+        _log(agent_name, f"Automatycznie: {decision.action} — {decision.target}")
 
 
 def _save_to_obsidian(
@@ -654,6 +658,40 @@ def conversation_mode() -> None:
             _run_friday_and_report(title)
 
 
+def jarvis_beta() -> None:
+    """Talk to Jarvis, who delegates work to Friday and Research (beta).
+
+    Asks first whether Jarvis may write automatically in tasks/, notes/ and
+    Jarvis/ in Obsidian for this session; without "t" every write and command
+    needs approval. Leaving the conversation offers the retention cleanup, as
+    in conversation mode. Errors are reported and the menu keeps running.
+    """
+    # Imported here: jarvis.beta uses jarvis.tools, which imports this module.
+    from jarvis import beta
+
+    try:
+        agent.ensure_subscription_auth()
+    except RuntimeError as error:
+        print(f"Error: {error}")
+        return
+    auto_writes = _ask_yes("Pozwolić Jarvisowi na automatyczny zapis w tasks/, notes/ i Jarvis/ w Obsidianie? (t/n): ")
+    _log("decyzja", f"Automatyczny zapis Jarvisa (beta): {_answer_word(auto_writes)}")
+    print("Jarvis (beta). 'exit' lub 'koniec' = powrót do menu, '/end-day' = zamknięcie dnia.")
+    try:
+        beta.run(
+            auto_writes,
+            partial(_approve_and_log, agent_name="Jarvis"),
+            partial(_notify_and_log, agent_name="Jarvis"),
+            _log,
+            end_day,
+        )
+    # Any failure of the SDK session (e.g. the CLI cannot start) must not crash the menu loop.
+    except Exception as error:  # noqa: BLE001
+        print(f"Error: Jarvis (beta) failed ({error})")
+        _log("rozmowa", f"Błąd trybu Jarvis (beta): {error}")
+    _cleanup_at_session_end()
+
+
 ACTIONS: dict[str, Callable[[], None]] = {
     "1": add_note,
     "2": show_notes,
@@ -663,6 +701,7 @@ ACTIONS: dict[str, Callable[[], None]] = {
     "6": create_task_from_description,
     "7": conversation_mode,
     "8": web_research,
+    "9": jarvis_beta,
 }
 
 

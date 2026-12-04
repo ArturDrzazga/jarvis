@@ -207,7 +207,7 @@ def test_research_option_shows_digest_and_saves_full_report(
         return "vault/Jarvis/Research/report.md"
 
     monkeypatch.setattr("jarvis.obsidian.save_research_report", fake_save_research_report)
-    _feed_input(monkeypatch, "8", QUERY, "", "9")
+    _feed_input(monkeypatch, "8", QUERY, "", "10")
     run()
     output = capsys.readouterr().out
     assert queries == [QUERY]
@@ -221,7 +221,7 @@ def test_research_option_expand_shows_chosen_section_only(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _mock_run_research(monkeypatch)
-    _feed_input(monkeypatch, "8", QUERY, "rozwiń", "3", "rozwin", "2", "", "9")
+    _feed_input(monkeypatch, "8", QUERY, "rozwiń", "3", "rozwin", "2", "", "10")
     run()
     output = capsys.readouterr().out
     assert "1. Wstęp\n2. Kontekst\n3. Szczegóły\n4. Źródła" in output
@@ -234,7 +234,7 @@ def test_research_option_invalid_section_number(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _mock_run_research(monkeypatch)
-    _feed_input(monkeypatch, "8", QUERY, "rozwiń", "9", "", "9")
+    _feed_input(monkeypatch, "8", QUERY, "rozwiń", "9", "", "10")
     run()
     assert "Invalid section number" in capsys.readouterr().out
 
@@ -246,7 +246,7 @@ def test_research_option_writes_file_to_vault(
     vault.mkdir()
     monkeypatch.setenv(obsidian.VAULT_ENV_VARIABLE, str(vault))
     _mock_run_research(monkeypatch)
-    _feed_input(monkeypatch, "8", "Co nowego w AI?", "", "9")
+    _feed_input(monkeypatch, "8", "Co nowego w AI?", "", "10")
     run()
     reports = list((vault / "Jarvis" / "Research").glob("Research - Co nowego w AI *.md"))
     assert len(reports) == 1
@@ -258,7 +258,7 @@ def test_research_option_empty_query(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     queries = _mock_run_research(monkeypatch)
-    _feed_input(monkeypatch, "8", "   ", "9")
+    _feed_input(monkeypatch, "8", "   ", "10")
     run()
     assert queries == []
     assert "Error: research query is empty" in capsys.readouterr().out
@@ -271,7 +271,7 @@ def test_research_option_handles_research_error(
         raise RuntimeError("web search unavailable")
 
     monkeypatch.setattr("jarvis.research.run_research", failing_run_research)
-    _feed_input(monkeypatch, "8", QUERY, "9")
+    _feed_input(monkeypatch, "8", QUERY, "10")
     run()
     assert "Error: research failed (web search unavailable)" in capsys.readouterr().out
 
@@ -280,7 +280,7 @@ def test_research_option_vault_not_set_still_allows_expand(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _mock_run_research(monkeypatch)
-    _feed_input(monkeypatch, "8", QUERY, "rozwiń", "3", "", "9")
+    _feed_input(monkeypatch, "8", QUERY, "rozwiń", "3", "", "10")
     run()
     output = capsys.readouterr().out
     assert "AI rozwija się szybko." in output
@@ -297,7 +297,7 @@ def test_research_option_handles_save_error(
         raise PermissionError("access denied")
 
     monkeypatch.setattr("jarvis.obsidian.save_research_report", failing_save)
-    _feed_input(monkeypatch, "8", QUERY, "", "9")
+    _feed_input(monkeypatch, "8", QUERY, "", "10")
     run()
     output = capsys.readouterr().out
     assert "AI rozwija się szybko." in output
@@ -308,7 +308,7 @@ def test_research_option_unusable_file_name_keeps_digest(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _mock_run_research(monkeypatch)
-    _feed_input(monkeypatch, "8", "???", "", "9")
+    _feed_input(monkeypatch, "8", "???", "", "10")
     run()
     output = capsys.readouterr().out
     assert "AI rozwija się szybko." in output
@@ -318,7 +318,7 @@ def test_research_option_unusable_file_name_keeps_digest(
 def test_research_option_logs_digest_to_session(monkeypatch: pytest.MonkeyPatch) -> None:
     _mock_run_research(monkeypatch)
     session = SessionMemory(folder=Path("vault") / "Jarvis" / "Dziennik", summarizer=lambda _log: {})
-    _feed_input(monkeypatch, "8", QUERY, "rozwiń", "2", "", "9")
+    _feed_input(monkeypatch, "8", QUERY, "rozwiń", "2", "", "10")
     run(session)
     assert session.path is not None
     text = session.path.read_text(encoding="utf-8")

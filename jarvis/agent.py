@@ -335,6 +335,46 @@ def describe_usage(result: ResultMessage) -> str:
     )
 
 
+def emit_tool_events(agent: str, message: Any) -> None:
+    """Emit a progress event for every tool call in an assistant message.
+
+    Args:
+        agent: Agent id used in events, e.g. "friday" or "jarvis".
+        message: Any message from an SDK session; only AssistantMessage is used.
+    """
+    if not isinstance(message, AssistantMessage):
+        return
+    name = events.label(agent)
+    for block in message.content:
+        if isinstance(block, ToolUseBlock):
+            target = _tool_target(block.input)
+            events.emit(
+                Event(
+                    events.AGENT_TOOL,
+                    agent,
+                    f"{name}: {block.name} {target}".rstrip(),
+                    {"tool": block.name, "target": target},
+                )
+            )
+
+
+def emit_finished(agent: str, result: ResultMessage) -> None:
+    """Emit the end-of-session event with token usage.
+
+    Args:
+        agent: Agent id used in events.
+        result: The session's (or turn's) result message.
+    """
+    events.emit(
+        Event(
+            events.AGENT_FINISHED,
+            agent,
+            f"{events.label(agent)} — gotowe: {describe_usage(result)}",
+            usage_data(result),
+        )
+    )
+
+
 async def final_result(
     prompt: str, options: ClaudeAgentOptions, agent: str = "friday"
 ) -> ResultMessage:
@@ -351,40 +391,21 @@ async def final_result(
     Raises:
         RuntimeError: If the session ends with an error or without a result.
     """
-    name = events.label(agent)
     events.emit(Event(events.AGENT_STARTED, agent, events.started_text(agent)))
     result: ResultMessage | None = None
     try:
         async for message in query(prompt=prompt, options=options):
-            if isinstance(message, AssistantMessage):
-                for block in message.content:
-                    if isinstance(block, ToolUseBlock):
-                        target = _tool_target(block.input)
-                        events.emit(
-                            Event(
-                                events.AGENT_TOOL,
-                                agent,
-                                f"{name}: {block.name} {target}".rstrip(),
-                                {"tool": block.name, "target": target},
-                            )
-                        )
-            elif isinstance(message, ResultMessage):
+            emit_tool_events(agent, message)
+            if isinstance(message, ResultMessage):
                 if message.is_error:
                     raise RuntimeError(f"Agent session finished with an error: {message.subtype}")
                 result = message
         if result is None:
             raise RuntimeError("Agent session finished without a result.")
     except Exception as error:
-        events.emit(Event(events.AGENT_FAILED, agent, f"{name}: błąd ({error})"))
+        events.emit(Event(events.AGENT_FAILED, agent, f"{events.label(agent)}: błąd ({error})"))
         raise
-    events.emit(
-        Event(
-            events.AGENT_FINISHED,
-            agent,
-            f"{name} — gotowe: {describe_usage(result)}",
-            usage_data(result),
-        )
-    )
+    emit_finished(agent, result)
     return result
 
 
