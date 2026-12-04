@@ -8,13 +8,15 @@ from typing import Any
 
 import pytest
 from claude_agent_sdk import (
+    AssistantMessage,
     PermissionResultAllow,
     PermissionResultDeny,
     ResultMessage,
     ToolPermissionContext,
+    ToolUseBlock,
 )
 
-from jarvis import agent
+from jarvis import agent, events
 from jarvis.agent import (
     TaskDraft,
     draft_task,
@@ -424,3 +426,87 @@ def test_draft_task_rejects_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY"):
         draft_task("Podsumuj CLAUDE.md")
     assert calls == []
+
+
+@pytest.fixture
+def received(monkeypatch: pytest.MonkeyPatch) -> list[events.Event]:
+    """Collect every event emitted during a test."""
+    collected: list[events.Event] = []
+    monkeypatch.setattr(events, "_listeners", [collected.append])
+    return collected
+
+
+def test_final_result_emits_start_tool_and_finish(
+    monkeypatch: pytest.MonkeyPatch, received: list[events.Event]
+) -> None:
+    result = ResultMessage(
+        subtype="success",
+        duration_ms=2500,
+        duration_api_ms=2000,
+        is_error=False,
+        num_turns=3,
+        session_id="test-session",
+        result="ok",
+        usage={"input_tokens": 120, "output_tokens": 45, "cache_read_input_tokens": 9000},
+    )
+
+    async def fake_query(*, prompt: str, options: Any) -> AsyncIterator[Any]:
+        yield AssistantMessage(
+            content=[ToolUseBlock(id="t1", name="WebSearch", input={"query": "AI news"})],
+            model="test-model",
+        )
+        yield result
+
+    monkeypatch.setattr(agent, "query", fake_query)
+    assert asyncio.run(agent.final_result("p", None, "research")) is result  # type: ignore[arg-type]
+    assert [event.kind for event in received] == [
+        events.AGENT_STARTED,
+        events.AGENT_TOOL,
+        events.AGENT_FINISHED,
+    ]
+    assert received[0].text == "Research szuka"
+    assert received[1].text == "Research: WebSearch AI news"
+    assert received[1].data == {"tool": "WebSearch", "target": "AI news"}
+    finished = received[2]
+    assert finished.data["input_tokens"] == 120
+    assert finished.data["cache_creation_input_tokens"] == 0
+    assert finished.data["num_turns"] == 3
+    assert finished.text == (
+        "Research — gotowe: wejście 120 (cache: odczyt 9000, zapis 0), "
+        "wyjście 45 tokenów; tury: 3; 2.5 s"
+    )
+
+
+def test_final_result_emits_failure_and_reraises(
+    monkeypatch: pytest.MonkeyPatch, received: list[events.Event]
+) -> None:
+    async def fake_query(*, prompt: str, options: Any) -> AsyncIterator[Any]:
+        yield ResultMessage(
+            subtype="error_max_turns",
+            duration_ms=1,
+            duration_api_ms=1,
+            is_error=True,
+            num_turns=1,
+            session_id="test-session",
+        )
+
+    monkeypatch.setattr(agent, "query", fake_query)
+    with pytest.raises(RuntimeError, match="error_max_turns"):
+        asyncio.run(agent.final_result("p", None, "friday"))  # type: ignore[arg-type]
+    assert [event.kind for event in received] == [events.AGENT_STARTED, events.AGENT_FAILED]
+    assert received[1].text.startswith("Friday: błąd (")
+
+
+def test_run_friday_reports_events_as_friday(
+    task: Path, captured: list[dict[str, Any]], received: list[events.Event]
+) -> None:
+    run_friday(str(task))
+    assert {event.agent for event in received} == {"friday"}
+    assert received[-1].kind == events.AGENT_FINISHED
+
+
+def test_tool_target_shortens_long_values() -> None:
+    target = agent._tool_target({"command": "echo " + "x" * 200})
+    assert len(target) == agent.TOOL_TARGET_CHARS
+    assert target.endswith("…")
+    assert agent._tool_target({"other": "value"}) == ""

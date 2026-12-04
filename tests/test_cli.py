@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from jarvis import agent as agent_module
-from jarvis import obsidian
+from jarvis import events, obsidian
 from jarvis.agent import TaskDraft
 from jarvis.cli import get_choice, offer_cleanup, run, show_menu
 from jarvis.notes import load_note, save_note
@@ -70,6 +70,13 @@ def test_run_invalid_choice_then_exit(
     _feed_input(monkeypatch, "0", "9")
     run()
     assert "Invalid choice" in capsys.readouterr().out
+
+
+def test_run_removes_its_event_listener(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(events, "_listeners", [])
+    _feed_input(monkeypatch, "9")
+    run()
+    assert events._listeners == []
 
 
 def test_add_note_saves_note(

@@ -182,5 +182,5 @@ def run_research(query: str) -> ResearchResult:
         raise ValueError("Research query is empty")
     ensure_subscription_auth()
     prompt = f"Today is {date.today().isoformat()}. Research the following on the web: {query}"
-    result = asyncio.run(final_result(prompt, _build_options()))
+    result = asyncio.run(final_result(prompt, _build_options(), "research"))
     return _parse_result(query, result.structured_output)

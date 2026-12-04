@@ -4,7 +4,7 @@ from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
-from jarvis import agent, notes, obsidian, research, retention, tasks
+from jarvis import agent, events, notes, obsidian, research, retention, tasks
 from jarvis.permissions import Decision, Status
 from jarvis.research import ResearchResult
 from jarvis.session_memory import SessionMemory
@@ -235,7 +235,6 @@ def _run_friday_and_report(title: str) -> None:
             "command need your approval; secrets and push are always blocked."
         )
     task_path = str(Path(TASKS_FOLDER) / f"{title}{notes.NOTE_EXTENSION}")
-    print(f"Friday is working on: {title} ...")
     try:
         report = agent.run_friday(
             task_path, allow_write=allow_write, approve=_approve_and_log, notify=_notify_and_log
@@ -382,7 +381,6 @@ def _research(query: str) -> ResearchResult | None:
         The research result, or None if the research failed.
     """
     global _last_research
-    print("Research in progress ...")
     try:
         result = research.run_research(query)
     # Any failure inside the SDK session must not crash the menu loop.
@@ -621,6 +619,7 @@ def run(session: SessionMemory | None = None) -> None:
     _session = session
     _last_research = None
     _cleanup_offered = False
+    stop_printing = events.subscribe(events.print_event)
     try:
         while True:
             show_menu()
@@ -642,6 +641,7 @@ def run(session: SessionMemory | None = None) -> None:
             except ValueError as error:
                 print(f"Error: {error}")
     finally:
+        stop_printing()
         _session = None
         _last_research = None
         _cleanup_offered = False

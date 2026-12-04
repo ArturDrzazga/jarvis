@@ -126,7 +126,7 @@ def summarize_with_agent(log_text: str) -> SummaryData:
         output_format={"type": "json_schema", "schema": SUMMARY_SCHEMA},
     )
     prompt = f"Summarize this day's log:\n\n{log_text}"
-    result = asyncio.run(final_result(prompt, options))
+    result = asyncio.run(final_result(prompt, options, "summary"))
     return _normalize_summary(result.structured_output)
 
 

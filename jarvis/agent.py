@@ -8,16 +8,19 @@ from pathlib import Path
 from typing import Any
 
 from claude_agent_sdk import (
+    AssistantMessage,
     ClaudeAgentOptions,
     HookMatcher,
     PermissionResultAllow,
     PermissionResultDeny,
     ResultMessage,
     ToolPermissionContext,
+    ToolUseBlock,
     query,
 )
 
-from jarvis import permissions
+from jarvis import events, permissions
+from jarvis.events import Event
 from jarvis.permissions import Decision, Status
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -27,6 +30,14 @@ WRITE_MODE_TOOLS = READ_ONLY_TOOLS + list(permissions.WRITE_TOOLS) + [permission
 MAX_TURNS = 20
 API_KEY_VARIABLES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 PREVIEW_CHARS = 2000
+TOOL_TARGET_KEYS = ("file_path", "pattern", "command", "query", "url")
+TOOL_TARGET_CHARS = 80
+USAGE_KEYS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+)
 TASK_DRAFT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -271,26 +282,93 @@ def _build_options(
     )
 
 
-async def final_result(prompt: str, options: ClaudeAgentOptions) -> ResultMessage:
+def _tool_target(tool_input: dict[str, Any]) -> str:
+    """Return a short description of what a tool call works on (file, pattern, command, query)."""
+    for key in TOOL_TARGET_KEYS:
+        value = str(tool_input.get(key, "") or "").strip()
+        if value:
+            value = " ".join(value.split())
+            if len(value) > TOOL_TARGET_CHARS:
+                value = value[: TOOL_TARGET_CHARS - 1] + "…"
+            return value
+    return ""
+
+
+def usage_data(result: ResultMessage) -> dict[str, int]:
+    """Return token usage, turns and duration of a finished session; missing values are 0."""
+    usage = result.usage or {}
+    data = {key: int(usage.get(key) or 0) for key in USAGE_KEYS}
+    data["num_turns"] = result.num_turns
+    data["duration_ms"] = result.duration_ms
+    return data
+
+
+def describe_usage(result: ResultMessage) -> str:
+    """Describe token usage of a finished session in one Polish line."""
+    data = usage_data(result)
+    return (
+        f"wejście {data['input_tokens']} (cache: odczyt {data['cache_read_input_tokens']}, "
+        f"zapis {data['cache_creation_input_tokens']}), wyjście {data['output_tokens']} tokenów; "
+        f"tury: {data['num_turns']}; {data['duration_ms'] / 1000:.1f} s"
+    )
+
+
+async def final_result(
+    prompt: str, options: ClaudeAgentOptions, agent: str = "friday"
+) -> ResultMessage:
     """Run one agent session (Friday or another Jarvis agent) and return its result.
+
+    Emits progress events (see jarvis.events): start, every tool call, and
+    either the end with token usage or the failure.
+
+    Args:
+        prompt: The prompt for the agent.
+        options: SDK options of the agent.
+        agent: Agent id used in events, e.g. "friday" or "research".
 
     Raises:
         RuntimeError: If the session ends with an error or without a result.
     """
+    name = events.label(agent)
+    events.emit(Event(events.AGENT_STARTED, agent, events.started_text(agent)))
     result: ResultMessage | None = None
-    async for message in query(prompt=prompt, options=options):
-        if isinstance(message, ResultMessage):
-            if message.is_error:
-                raise RuntimeError(f"Agent session finished with an error: {message.subtype}")
-            result = message
-    if result is None:
-        raise RuntimeError("Agent session finished without a result.")
+    try:
+        async for message in query(prompt=prompt, options=options):
+            if isinstance(message, AssistantMessage):
+                for block in message.content:
+                    if isinstance(block, ToolUseBlock):
+                        target = _tool_target(block.input)
+                        events.emit(
+                            Event(
+                                events.AGENT_TOOL,
+                                agent,
+                                f"{name}: {block.name} {target}".rstrip(),
+                                {"tool": block.name, "target": target},
+                            )
+                        )
+            elif isinstance(message, ResultMessage):
+                if message.is_error:
+                    raise RuntimeError(f"Agent session finished with an error: {message.subtype}")
+                result = message
+        if result is None:
+            raise RuntimeError("Agent session finished without a result.")
+    except Exception as error:
+        events.emit(Event(events.AGENT_FAILED, agent, f"{name}: błąd ({error})"))
+        raise
+    events.emit(
+        Event(
+            events.AGENT_FINISHED,
+            agent,
+            f"{name} — gotowe: {describe_usage(result)}",
+            usage_data(result),
+        )
+    )
     return result
 
 
 async def _run(prompt: str, options: ClaudeAgentOptions) -> str:
     """Run one Friday session and return its final report."""
-    result = await final_result(prompt, options)
+    result = await final_result(prompt, options, "friday")
     if result.result is None:
         raise RuntimeError("Friday finished without a report.")
     return result.result
@@ -385,7 +463,7 @@ def draft_task(description: str) -> TaskDraft:
         _build_options(allow_write=False, approve=ask_in_terminal),
         output_format={"type": "json_schema", "schema": TASK_DRAFT_SCHEMA},
     )
-    result = asyncio.run(final_result(prompt, options))
+    result = asyncio.run(final_result(prompt, options, "draft"))
     data = result.structured_output
     if not isinstance(data, dict):
         raise RuntimeError("Friday returned no task draft.")
