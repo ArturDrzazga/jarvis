@@ -129,14 +129,33 @@ Budowa Jarvisa (osobisty asystent AI, główny koordynator) oraz Fridaya (agent 
   - wadliwy odbiorca nie przerywa pracy agenta
 - Pomiar tokenów: po każdej sesji agenta wpis [tokeny] w notatce dnia
   (wejście, cache odczyt/zapis, wyjście, tury, czas)
-- Kolejne kroki planu Jarvis (beta): narzędzia MCP run_friday, run_research, draft_task;
-  tryb „Jarvis (beta)” na ClaudeSDKClient; testy polityki sesji Jarvisa; lista do testu ręcznego
+- Narzędzia MCP Jarvisa (moduł tools.py, serwer w procesie „jarvis”): draft_task, run_friday, run_research
+  - cienkie nakładki na logikę menu (cli: draft_and_save, ask_friday_write, friday_on_task,
+    research_and_save): te same pytania t/n, polityka Fridaya, raporty w Obsidianie, wpisy w notatce dnia
+  - każdy agent ma własne ClaudeAgentOptions; wywołania w wątku roboczym (asyncio.to_thread)
+  - run_friday(task_title, write): przy write=true pytanie t/n przed startem; bez „t” tylko odczyt
+  - raport Fridaya dla Jarvisa przycięty do 8000 znaków (+ ścieżka; bez vaulta pełny raport w terminalu)
+  - narzędzia wykonują się po kolei (threading.Lock), żeby pytania w terminalu się nie nakładały
+- Profile uprawnień (permissions.py: Profile, friday_profile, jarvis_profile, decide_for)
+  - Friday bez zmian; decide() = nakładka na profil Fridaya
+  - Jarvis: repozytorium i <vault>/Jarvis/ (reszta vaulta zablokowana); zapis i Bash zawsze możliwe
+    po zatwierdzeniu każdej akcji; po „t” na starcie automatycznie tasks/, notes/ i Jarvis/ w Obsidianie,
+    ale Jarvis/Dziennik/ zawsze po zatwierdzeniu; push zablokowany; mcp__jarvis__* dozwolone
+  - komunikat o pushu: „<agent> nigdy nie wykonuje pusha; push wykonuje wyłącznie użytkownik”
+- Tryb „Jarvis (beta)” (moduł beta.py, opcja 9 menu; Wyjście = 10)
+  - jedna trwała sesja ClaudeSDKClient (Jarvis pamięta rozmowę); opcja 7 bez zmian
+  - własny krótki prompt + treść JARVIS_RULES.md wczytywana z pliku; setting_sources=[]
+  - narzędzia: Read, Glob, Grep, Write, Edit, Bash (pod profilem Jarvisa) + 3 narzędzia MCP
+  - env: MCP_TOOL_TIMEOUT=1800000 (30 min), ENABLE_TOOL_SEARCH=false
+  - zdarzenia „Jarvis myśli”, narzędzia, [tokeny] po każdej turze; rozmowa w notatce dnia
+  - exit/koniec = powrót do menu i sprzątanie na końcu sesji; /end-day działa jak w opcji 7
+- Testy przechodzą (352)
 
 ## Zasady pracy — szczegóły (JARVIS_RULES.md)
 - 2026-12-04: JARVIS_RULES.md skrócony do krótkiej listy reguł (ok. 2000 znaków);
   szczegóły i uzasadnienia są tutaj
-- Jarvis wczytuje zasady raz na sesję i przekazuje Fridayowi tylko konkretne zadanie,
-  bez powtarzania zasad
+- W trybie „Jarvis (beta)” treść JARVIS_RULES.md trafia do promptu systemowego Jarvisa raz na sesję;
+  Friday dostaje tylko konkretne zadanie, bez powtarzania zasad
 - Autoryzacja: wyłącznie logowanie przez subskrypcję claude.ai; jeśli funkcja wymaga klucza API,
   agent zatrzymuje się i wyjaśnia ograniczenie zamiast prosić o klucz
 - Role: Jarvis rozumie polecenie, tworzy zadania, deleguje pracę i skraca wyniki dla użytkownika;
@@ -149,6 +168,7 @@ Budowa Jarvisa (osobisty asystent AI, główny koordynator) oraz Fridaya (agent 
 - Research: użytkownik domyślnie widzi digest, a nie pełny raport; szczegóły na żądanie („rozwiń”)
 
 ## Następne kroki
+- Test ręczny trybu „Jarvis (beta)” (lista poniżej), potem decyzja o zastąpieniu opcji 7
 - Ręczna próba opcji 6, 7, 8, komendy /end-day i czyszczenia na końcu sesji
   (odpowiedź w JSON, WebSearch i agent podsumowujący przy logowaniu przez subskrypcję)
 - Ręczna próba polityki uprawnień z prawdziwym Fridayem: automatyczny zapis w notes/,
@@ -156,3 +176,19 @@ Budowa Jarvisa (osobisty asystent AI, główny koordynator) oraz Fridaya (agent 
 - Rozszerzenie o kolejne agenty (mail, kalendarz)
 - Ewentualnie LangGraph dla złożonych przepływów
 - Zawężenie obsługi błędów agentów w CLI do konkretnych typów wyjątków SDK
+
+### Test ręczny Jarvis (beta)
+Nowy terminal, ustawione OBSIDIAN_VAULT_PATH.
+1. Start: opcja 9, „n” na automatyczny zapis; odpowiedź na „cześć”; w notatce dnia „rozmowa” i [tokeny]
+2. Pamięć: drugie pytanie odwołuje się do pierwszego
+3. Tool search: „jakie masz narzędzia?” — od razu draft_task, run_friday, run_research
+4. Research: run_research, zdarzenia Researchu, digest wraca do Jarvisa, raport w Jarvis/Research/
+5. Szkic: draft_task, pytanie t/n; po „t” zadanie zapisane, Friday nie startuje sam
+6. Friday tylko odczyt: raport bez pytania o zapis (chyba że write)
+7. Friday z zapisem: pytanie „Pozwolić Fridayowi na zapis plików? (t/n)” przed startem, potem zatwierdzenia
+8. Jarvis bez „t”: zapis w notes/ i pytest wymagają zatwierdzenia; git push i .env zablokowane
+9. Jarvis z „t”: notes/ i Jarvis/Research/ automatycznie; Jarvis/Dziennik/ z pytaniem; inny folder vaulta zablokowany
+10. Hook dla MCP: brak pytań o zgodę na same narzędzia mcp__jarvis__*
+11. Długi Research albo Friday (>1 min) bez błędu limitu czasu
+12. /end-day tworzy podsumowanie; „koniec” wraca do menu i proponuje sprzątanie
+13. Ctrl+C zamyka Jarvisa bez sprzątania
